@@ -20,7 +20,7 @@ untouched too.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -597,7 +597,6 @@
+@@ -599,7 +599,6 @@
              if generation == 0 {
                  self.retired[slot / WORD_BITS] |= bit;
              } else {

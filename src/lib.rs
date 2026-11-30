@@ -518,7 +518,9 @@ mod storage {
         /// [`remove_matching`](super::CapabilityTable::remove_matching) walks these so a sweep
         /// costs a table's occupancy, not its capacity.
         pub(super) fn occupied_word(&self, word: usize) -> u64 {
-            !(self.free[word] | self.retired[word]) & all_free_word(self.size_slots as usize, word)
+            // Not free and not retired, each complemented on its own: the two sets never share a
+            // bit, so `!(free | retired)` would equal `!(free ^ retired)` and hide a mutant.
+            !self.free[word] & !self.retired[word] & all_free_word(self.size_slots as usize, word)
         }
 
         /// Whether every slot is empty: one compare, because the count already knows.

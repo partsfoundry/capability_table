@@ -22,7 +22,7 @@ frees an occupied slot.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -599,7 +599,6 @@
+@@ -601,7 +601,6 @@
              } else {
                  self.free[slot / WORD_BITS] |= bit;
              }

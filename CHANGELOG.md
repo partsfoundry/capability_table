@@ -20,7 +20,7 @@ sentence beside it.
   read it.
 - `Error` is `#[non_exhaustive]`, so a later release can add a reason without breaking a `match`.
 - `Rights::from_bits` is now `from_bits_truncate`, the name `bitflags` gives a constructor that
-  drops unknown bits. The behaviour is the same.
+  drops unknown bits. The behavior is the same.
 - `delete` is now `remove` and hands back the capability it took, as `Vec::remove` does.
   `delete_matching` is now `remove_matching` and answers how many slots it emptied.
 - `capacity` is the only name for a table's slot count. `size` is gone, and `with_size` is now
@@ -33,7 +33,7 @@ sentence beside it.
   counter runs out. The names, the 32-bit width and the retire rule are provisional.
 - The `Rights` documentation gives each bit an owner. Bits 6 to 19 are the crate's for later
   rights, and bits 20 to 30 stay reserved for rights an owner may define. Nothing changes in
-  behaviour.
+  behavior.
 
 ## BUGS
 
