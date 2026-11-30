@@ -6,22 +6,24 @@ enum Object {
     PageFrame(u64),
 }
 
+/// The key of a slot never emptied: generation zero, so its bits are the index itself.
+fn fresh(slot: u64) -> Key {
+    Key::from_bits(slot)
+}
+
 /// **The occupied masks are the occupied slots and nothing above them.** A sweep walks these
 /// words in place of `0..N`, so a bit set for a free slot, or for a slot past the size, is a visit
 /// to something that is not there; the sweep's own guard would hide it, so the words are checked
 /// themselves.
 #[test]
 fn the_occupied_mask_is_exactly_the_occupied_slots() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::ALL,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
     let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
     assert_eq!(cs.occupied_word(0), 0);
     cs.insert_at(2, capability(1)).unwrap();
     cs.insert_at(5, capability(2)).unwrap();
     assert_eq!(cs.occupied_word(0), 0b0010_0100);
-    cs.delete(2).unwrap();
+    cs.remove(fresh(2)).unwrap();
     assert_eq!(cs.occupied_word(0), 0b0010_0000);
     let mut full: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(full.occupied_word(0), 0);
@@ -41,80 +43,59 @@ fn the_occupied_mask_is_exactly_the_occupied_slots() {
     );
 }
 
-/// **A new process holds nothing.** The decision, as an assertion.
+/// **A new table holds nothing.** The decision, as an assertion.
 #[test]
 fn a_new_capability_table_can_name_nothing() {
     let cs: CapabilityTable<Object, 16> = CapabilityTable::new();
 
     assert!(cs.is_empty());
     for slot in 0..cs.capacity() as u64 {
-        assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot));
+        assert_eq!(cs.get(fresh(slot)).err(), Some(Error::NoSuchSlot));
     }
 }
 
-/// `delete_matching` is `get`-then-`delete` over every slot, done in place: everything the
+/// `remove_matching` is `get`-then-`remove` over every slot, done in place: everything the
 /// predicate matches goes, and **a non-matching neighbor survives untouched**, rights and all.
 /// The second half is the property worth the test: a revocation sweep that took a bystander's
 /// capability would be a denial of service wearing a security fix's clothes.
 #[test]
-fn delete_matching_takes_the_matched_and_spares_the_neighbor() {
+fn remove_matching_takes_the_matched_and_spares_the_neighbor() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::PageFrame(0x1000),
-            rights: Rights::READ,
-        },
-    )
-    .unwrap();
-    cs.insert_at(
-        1,
-        Capability {
-            object: Object::Console,
-            rights: Rights::WRITE,
-        },
-    )
-    .unwrap();
-    cs.insert_at(
-        15,
-        Capability {
-            object: Object::PageFrame(0x2000),
-            rights: Rights::ALL,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::PageFrame(0x1000), Rights::READ))
+        .unwrap();
+    cs.insert_at(1, Capability::new(Object::Console, Rights::WRITE))
+        .unwrap();
+    cs.insert_at(15, Capability::new(Object::PageFrame(0x2000), Rights::ALL))
+        .unwrap();
 
-    cs.delete_matching(|o| matches!(o, Object::PageFrame(_)));
+    cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
 
     // Both frames are gone, wherever they sat, including the last slot.
-    assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.get(15).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(0)).err(), Some(Error::StaleKey));
+    assert_eq!(cs.get(fresh(15)).err(), Some(Error::StaleKey));
     // The bystander keeps its object and its rights.
-    let survivor = cs.get(1).unwrap();
-    assert_eq!(survivor.object, Object::Console);
-    assert_eq!(survivor.rights, Rights::WRITE);
+    let survivor = cs.get(fresh(1)).unwrap();
+    assert_eq!(*survivor.object(), Object::Console);
+    assert_eq!(survivor.rights(), Rights::WRITE);
 }
 
 /// You cannot fabricate a capability. There is nothing to guess.
 #[test]
 fn an_unheld_slot_is_not_permission_denied_it_is_nothing() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::WRITE,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::Console, Rights::WRITE))
+        .unwrap();
 
-    assert_eq!(cs.get(0).unwrap().object, Object::Console);
+    assert_eq!(*cs.get(fresh(0)).unwrap().object(), Object::Console);
 
     // Every other slot, and every slot past the end.
-    assert_eq!(cs.get(1).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.get(15).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.get(16).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.get(u64::MAX).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(1)).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(15)).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(16)).err(), Some(Error::NoSuchSlot));
+    assert_eq!(
+        cs.get(Key::from_bits(u64::MAX)).err(),
+        Some(Error::NoSuchSlot)
+    );
 }
 
 /// **Rights only ever narrow.** If delegation could widen, the model is theater: you would
@@ -124,24 +105,30 @@ fn derive_cannot_widen_rights() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(
         0,
-        Capability {
-            object: Object::PageFrame(0x1000),
-            rights: Rights::READ.union(Rights::GRANT),
-        },
+        Capability::new(Object::PageFrame(0x1000), Rights::READ.union(Rights::GRANT)),
     )
     .unwrap();
 
     // Narrowing to nothing: fine.
-    assert!(cs.derive(0, Rights::NONE).is_ok());
+    assert!(cs.derive(fresh(0), Rights::NONE).is_ok());
     // Same rights: fine.
-    assert!(cs.derive(0, Rights::READ.union(Rights::GRANT)).is_ok());
+    assert!(
+        cs.derive(fresh(0), Rights::READ.union(Rights::GRANT))
+            .is_ok()
+    );
 
     // **Asking for WRITE when we only hold READ.**
-    assert_eq!(cs.derive(0, Rights::WRITE).err(), Some(Error::CannotWiden));
-    assert_eq!(cs.derive(0, Rights::ALL).err(), Some(Error::CannotWiden));
+    assert_eq!(
+        cs.derive(fresh(0), Rights::WRITE).err(),
+        Some(Error::CannotWiden)
+    );
+    assert_eq!(
+        cs.derive(fresh(0), Rights::ALL).err(),
+        Some(Error::CannotWiden)
+    );
 
     // And deriving filed nothing: the copy is the caller's to file.
-    assert_eq!(cs.used(), 1);
+    assert_eq!(cs.len(), 1);
 }
 
 /// A narrowed capability names the **same object**. Delegation moves authority, not identity.
@@ -150,29 +137,32 @@ fn a_derived_capability_names_the_same_object_with_less_authority() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(
         0,
-        Capability {
-            object: Object::PageFrame(0x4000),
-            rights: Rights::READ.union(Rights::WRITE).union(Rights::GRANT),
-        },
+        Capability::new(
+            Object::PageFrame(0x4000),
+            Rights::READ.union(Rights::WRITE).union(Rights::GRANT),
+        ),
     )
     .unwrap();
 
-    let copy = cs.derive(0, Rights::READ).unwrap();
+    let copy = cs.derive(fresh(0), Rights::READ).unwrap();
     cs.insert_at(5, copy).unwrap();
 
-    let original = cs.get(0).unwrap();
-    let copy = cs.get(5).unwrap();
+    let original = cs.get(fresh(0)).unwrap();
+    let copy = cs.get(fresh(5)).unwrap();
 
-    assert_eq!(original.object, copy.object, "not the same object");
-    assert!(original.rights.allows(Rights::WRITE));
-    assert!(!copy.rights.allows(Rights::WRITE), "the copy kept WRITE");
+    assert_eq!(*original.object(), *copy.object(), "not the same object");
+    assert!(original.rights().allows(Rights::WRITE));
+    assert!(!copy.rights().allows(Rights::WRITE), "the copy kept WRITE");
 }
 
 /// Deriving from an empty slot fails. You cannot lend what you do not hold.
 #[test]
 fn you_cannot_delegate_what_you_do_not_hold() {
     let cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    assert_eq!(cs.derive(3, Rights::READ).err(), Some(Error::NoSuchSlot));
+    assert_eq!(
+        cs.derive(fresh(3), Rights::READ).err(),
+        Some(Error::NoSuchSlot)
+    );
 }
 
 /// **A capability without `GRANT` cannot be passed on, whatever is asked for.** The refusal is
@@ -180,10 +170,7 @@ fn you_cannot_delegate_what_you_do_not_hold() {
 #[test]
 fn a_capability_without_grant_cannot_be_passed_on() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    let source = Capability {
-        object: Object::Console,
-        rights: Rights::READ.union(Rights::WRITE),
-    };
+    let source = Capability::new(Object::Console, Rights::READ.union(Rights::WRITE));
     cs.insert_at(0, source).unwrap();
 
     assert_eq!(
@@ -194,20 +181,20 @@ fn a_capability_without_grant_cannot_be_passed_on() {
         source.delegate(Rights::NONE).err(),
         Some(Error::GrantRequired)
     );
-    assert_eq!(cs.derive(0, Rights::READ).err(), Some(Error::GrantRequired));
+    assert_eq!(
+        cs.derive(fresh(0), Rights::READ).err(),
+        Some(Error::GrantRequired)
+    );
 }
 
 /// With `GRANT`, `delegate` narrows to exactly what was asked, names the same object, and refuses
 /// a right the source lacks as `CannotWiden`.
 #[test]
 fn delegate_narrows_to_what_was_asked_and_refuses_more() {
-    let source = Capability {
-        object: Object::PageFrame(0x8000),
-        rights: Rights::READ.union(Rights::GRANT),
-    };
+    let source = Capability::new(Object::PageFrame(0x8000), Rights::READ.union(Rights::GRANT));
     let copy = source.delegate(Rights::READ).unwrap();
-    assert_eq!(copy.object, source.object);
-    assert_eq!(copy.rights, Rights::READ);
+    assert_eq!(*copy.object(), *source.object());
+    assert_eq!(copy.rights(), Rights::READ);
     assert_eq!(
         source.delegate(Rights::WRITE).err(),
         Some(Error::CannotWiden)
@@ -217,19 +204,16 @@ fn delegate_narrows_to_what_was_asked_and_refuses_more() {
 /// `iter` walks exactly the occupied slots, lowest first, and agrees with `get`.
 #[test]
 fn iter_walks_the_occupied_slots_in_order() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::READ,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
     let mut cs: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(cs.iter().count(), 0);
     cs.insert_at(40, capability(4)).unwrap();
     cs.insert_at(3, capability(1)).unwrap();
     cs.insert_at(63, capability(6)).unwrap();
-    cs.delete(40).unwrap();
+    cs.remove(fresh(40)).unwrap();
     let mut walk = cs.iter();
-    assert_eq!(walk.next(), Some((3, capability(1))));
-    assert_eq!(walk.next(), Some((63, capability(6))));
+    assert_eq!(walk.next(), Some((fresh(3), capability(1))));
+    assert_eq!(walk.next(), Some((fresh(63), capability(6))));
     assert_eq!(walk.next(), None);
     for (slot, held) in cs.iter() {
         assert_eq!(cs.get(slot), Ok(held));
@@ -240,10 +224,7 @@ fn iter_walks_the_occupied_slots_in_order() {
 /// different facts.
 #[test]
 fn an_occupied_slot_is_not_a_full_table() {
-    let capability = Capability {
-        object: Object::Console,
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::Console, Rights::READ);
     let mut cs: CapabilityTable<Object, 2> = CapabilityTable::new();
     cs.insert_at(0, capability).unwrap();
     assert_eq!(cs.insert_at(0, capability), Err(Error::SlotOccupied));
@@ -251,31 +232,29 @@ fn an_occupied_slot_is_not_a_full_table() {
     assert_eq!(cs.insert(capability), Err(Error::NoFreeSlot));
 }
 
+/// **A removed capability's key is refused, and refused as stale**: the table can tell a key that
+/// once named something from one that never did.
 #[test]
-fn deleting_a_capability_makes_the_object_unnameable() {
+fn removing_a_capability_makes_its_key_stale() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::ALL,
-        },
-    )
-    .unwrap();
+    let key = cs
+        .insert_at(0, Capability::new(Object::Console, Rights::ALL))
+        .unwrap();
 
-    cs.delete(0).unwrap();
-    assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.delete(0).err(), Some(Error::NoSuchSlot));
+    cs.remove(key).unwrap();
+    assert_eq!(cs.get(key).err(), Some(Error::StaleKey));
+    assert_eq!(cs.remove(key).err(), Some(Error::StaleKey));
+    assert_eq!(cs.derive(key, Rights::NONE).err(), Some(Error::StaleKey));
 }
 
 #[test]
 fn rights_arithmetic() {
     assert!(Rights::ALL.allows(Rights::WRITE));
     assert!(!Rights::READ.allows(Rights::WRITE));
-    assert!(Rights::NONE.is_subset_of(Rights::READ));
-    assert!(Rights::READ.is_subset_of(Rights::ALL));
-    assert!(!Rights::ALL.is_subset_of(Rights::READ));
-    assert_eq!(Rights::ALL.intersect(Rights::READ), Rights::READ);
+    assert!(Rights::NONE.is_subset(Rights::READ));
+    assert!(Rights::READ.is_subset(Rights::ALL));
+    assert!(!Rights::ALL.is_subset(Rights::READ));
+    assert_eq!(Rights::ALL.intersection(Rights::READ), Rights::READ);
 }
 
 /// **Both halves of the packed high-water word, read exactly rather than as a floor.**
@@ -286,10 +265,7 @@ fn rights_arithmetic() {
 /// `MAXIMUM_SLOTS` (the bound test ties it, writing the same word).
 #[test]
 fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
-    let capability = Capability {
-        object: Object::PageFrame(3),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(3), Rights::READ);
     // Full at the most a table may have.
     let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
     for _ in 0..MAXIMUM_SLOTS {
@@ -307,27 +283,28 @@ fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
 /// **The free-slot word at its edge, and first-free after a hole.** Sixty-four slots is the
 /// case where every bit of the `u64` is a slot, so "all free" is `u64::MAX` and "full" is zero
 /// with no bits above `N` to mistake for room. A hole punched in the middle must be the next
-/// slot `insert` takes, lowest first, because the kernel's Reply mint relies on first-free.
+/// slot `insert` takes, lowest first, because an owner may rely on first-free.
 #[test]
 fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
-    let capability = Capability {
-        object: Object::PageFrame(1),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(cs.free_mask(), [u64::MAX, 0, 0, 0]);
     for want in 0..64u64 {
-        assert_eq!(cs.insert(capability), Ok(want));
+        assert_eq!(cs.insert(capability), Ok(fresh(want)));
     }
     assert_eq!(cs.free_mask(), [0; 4], "a full table is zero words");
     assert_eq!(cs.insert(capability), Err(Error::NoFreeSlot));
 
-    cs.delete(20).unwrap();
-    cs.delete(7).unwrap();
+    cs.remove(fresh(20)).unwrap();
+    cs.remove(fresh(7)).unwrap();
     assert_eq!(cs.free_mask(), [(1 << 20) | (1 << 7), 0, 0, 0]);
-    assert_eq!(cs.insert(capability), Ok(7), "lowest hole first");
-    assert_eq!(cs.insert(capability), Ok(20));
-    assert_eq!(cs.used(), 64);
+    assert_eq!(
+        cs.insert(capability).map(Key::index),
+        Ok(7),
+        "lowest hole first"
+    );
+    assert_eq!(cs.insert(capability).map(Key::index), Ok(20));
+    assert_eq!(cs.len(), 64);
 
     // A small table's bits above N stay clear, so full is still zero there too.
     let mut small: CapabilityTable<Object, 3> = CapabilityTable::new();
@@ -342,12 +319,9 @@ fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
 #[test]
 fn a_full_table_says_so() {
     let mut cs: CapabilityTable<Object, 2> = CapabilityTable::new();
-    let capability = Capability {
-        object: Object::Console,
-        rights: Rights::ALL,
-    };
-    assert_eq!(cs.insert(capability), Ok(0));
-    assert_eq!(cs.insert(capability), Ok(1));
+    let capability = Capability::new(Object::Console, Rights::ALL);
+    assert_eq!(cs.insert(capability), Ok(fresh(0)));
+    assert_eq!(cs.insert(capability), Ok(fresh(1)));
     assert_eq!(cs.insert(capability).err(), Some(Error::NoFreeSlot));
 }
 
@@ -356,15 +330,12 @@ fn a_full_table_says_so() {
 #[test]
 fn insert_at_or_above_respects_its_floor() {
     let mut t: CapabilityTable<u8, 64> = CapabilityTable::new();
-    let capability = |o| Capability {
-        object: o,
-        rights: Rights::ALL,
-    };
-    assert_eq!(t.insert_at_or_above(12, capability(1)), Ok(12));
-    assert_eq!(t.insert_at_or_above(12, capability(2)), Ok(13));
+    let capability = |o| Capability::new(o, Rights::ALL);
+    assert_eq!(t.insert_at_or_above(12, capability(1)), Ok(fresh(12)));
+    assert_eq!(t.insert_at_or_above(12, capability(2)), Ok(fresh(13)));
     assert_eq!(
         t.insert_at_or_above(0, capability(3)),
-        Ok(0),
+        Ok(fresh(0)),
         "floor 0 is first free"
     );
     assert_eq!(
@@ -381,12 +352,12 @@ fn insert_at_or_above_respects_its_floor() {
     );
 }
 
-/// The rights bits are the system call wire format: delegation names them in a register, and
-/// `from_bits` turns the register back into authority, masking off undefined bits. The exact values
-/// are pinned because mutants (`1 << 1` as
-/// `1 >> 1`, `from_bits` using `|` instead of a mask) survived when nothing pinned them. The `ALL`
-/// union is spelled out by hand, since a right missing from `ALL` is dropped at every delegation
-/// and a check that read `ALL` to check `ALL` would pass whatever it was given.
+/// The rights bits are a wire format: a holder may pass them across a boundary as a word, and
+/// `from_bits_truncate` turns the word back into authority, masking off undefined bits. The exact
+/// values are pinned because mutants (`1 << 1` as `1 >> 1`, `from_bits_truncate` using `|`
+/// instead of a mask) survived when nothing pinned them. The `ALL` union is spelled out by hand,
+/// since a right missing from `ALL` is dropped at every delegation and a check that read `ALL` to
+/// check `ALL` would pass whatever it was given.
 #[test]
 fn rights_bits_are_the_wire_format() {
     assert_eq!(
@@ -411,29 +382,31 @@ fn rights_bits_are_the_wire_format() {
             | Rights::REVOKE.bits()
     );
     // Undefined bits are dropped, never reinterpreted.
-    assert_eq!(Rights::from_bits(!Rights::ALL.bits()), Rights::NONE);
+    assert_eq!(
+        Rights::from_bits_truncate(!Rights::ALL.bits()),
+        Rights::NONE
+    );
     // Defined bits come back as exactly the rights they name.
-    assert_eq!(Rights::from_bits(0b101), Rights::READ.union(Rights::GRANT));
+    assert_eq!(
+        Rights::from_bits_truncate(0b101),
+        Rights::READ.union(Rights::GRANT)
+    );
     // Union is a union, not a toggle: adding a right twice cannot remove it.
     assert_eq!(Rights::READ.union(Rights::READ), Rights::READ);
 }
 
-/// `insert_at` is how a supervisor reserves the fault slot, so what matters is that the
-/// capability lands in THAT slot, the slot comes back as the receipt, and an occupied slot
-/// refuses rather than replaces (two things must never share the slot the kernel reads at
-/// start).
+/// `insert_at` is how an owner fills a slot fixed by agreement, so what matters is that the
+/// capability lands in THAT slot, its key comes back as the receipt, and an occupied slot
+/// refuses rather than replaces (two things must never share a slot a holder reads by number).
 #[test]
 fn insert_at_fills_exactly_the_named_slot() {
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    let capability = Capability {
-        object: Object::PageFrame(7),
-        rights: Rights::READ,
-    };
-    assert_eq!(cs.insert_at(2, capability), Ok(2));
-    assert_eq!(cs.get(2).unwrap().object, Object::PageFrame(7));
+    let capability = Capability::new(Object::PageFrame(7), Rights::READ);
+    assert_eq!(cs.insert_at(2, capability), Ok(fresh(2)));
+    assert_eq!(*cs.get(fresh(2)).unwrap().object(), Object::PageFrame(7));
     assert!(!cs.is_empty());
     // The other slots are still empty, so it did not spray.
-    assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(0)).err(), Some(Error::NoSuchSlot));
     // Occupied refuses; out of range is a different answer, as everywhere.
     assert_eq!(cs.insert_at(2, capability).err(), Some(Error::SlotOccupied));
     assert_eq!(cs.insert_at(9, capability).err(), Some(Error::NoSuchSlot));
@@ -441,7 +414,7 @@ fn insert_at_fills_exactly_the_named_slot() {
     assert_eq!(cs.capacity(), 4);
 }
 
-/// **The high-water mark is a mark, not a level**, which is the whole reason it exists: a boot
+/// **The high-water mark is a mark, not a level**, which is the whole reason it exists: a program
 /// that filled the table and then emptied it reached the wall, and a count sampled afterwards
 /// says it did not.
 ///
@@ -450,50 +423,44 @@ fn insert_at_fills_exactly_the_named_slot() {
 /// missed one would be invisible: the number would simply be a little too low, forever.
 #[test]
 fn the_peak_records_what_was_reached_and_never_what_is_left() {
-    let capability = Capability {
-        object: Object::PageFrame(1),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    assert_eq!((cs.used(), cs.peak()), (0, 0));
+    assert_eq!((cs.len(), cs.peak()), (0, 0));
 
-    assert_eq!(cs.insert(capability), Ok(0));
-    assert_eq!(cs.insert_at(2, capability), Ok(2));
-    assert_eq!(cs.insert_at_or_above(3, capability), Ok(3));
-    assert_eq!((cs.used(), cs.peak()), (3, 3));
+    assert_eq!(cs.insert(capability), Ok(fresh(0)));
+    assert_eq!(cs.insert_at(2, capability), Ok(fresh(2)));
+    assert_eq!(cs.insert_at_or_above(3, capability), Ok(fresh(3)));
+    assert_eq!((cs.len(), cs.peak()), (3, 3));
 
     // A refused occupant is not growth.
     assert_eq!(cs.insert_at(3, capability), Err(Error::SlotOccupied));
-    assert_eq!((cs.used(), cs.peak()), (3, 3));
+    assert_eq!((cs.len(), cs.peak()), (3, 3));
 
     // And emptying it does not lower the mark.
-    cs.delete(0).expect("slot 0 is occupied");
-    cs.delete_matching(|o| matches!(o, Object::PageFrame(_)));
-    assert_eq!((cs.used(), cs.peak()), (0, 3));
+    cs.remove(fresh(0)).expect("slot 0 is occupied");
+    cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
+    assert_eq!((cs.len(), cs.peak()), (0, 3));
 
-    // Refusals leave the count alone. Both of `insert_at`'s, and `delete`'s.
+    // Refusals leave the count alone. Both of `insert_at`'s, and `remove`'s.
     assert!(cs.insert_at(9, capability).is_err());
-    assert!(cs.delete(1).is_err());
-    assert_eq!((cs.used(), cs.peak()), (0, 3));
+    assert!(cs.remove(fresh(1)).is_err());
+    assert_eq!((cs.len(), cs.peak()), (0, 3));
 
     // A full table refuses, and the mark is the capacity rather than one past it.
     let mut full: CapabilityTable<Object, 2> = CapabilityTable::new();
     assert!(full.insert(capability).is_ok());
     assert!(full.insert(capability).is_ok());
     assert_eq!(full.insert(capability).err(), Some(Error::NoFreeSlot));
-    assert_eq!((full.used(), full.peak()), (2, 2));
+    assert_eq!((full.len(), full.peak()), (2, 2));
 }
 
 /// The global is a convenience over the per-table mark and must never read *below* it, which is
-/// the only property the kernel relies on: it prints the global and would understate the boot
-/// if this were ever false. It is a floor rather than an equality because the static is shared
+/// the only property a reader relies on: a program that prints the global would understate its
+/// own peak if this were ever false. It is a floor rather than an equality because the static is shared
 /// by every instantiation in the binary, including the other tests in this module.
 #[test]
 fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
-    let capability = Capability {
-        object: Object::PageFrame(2),
-        rights: Rights::WRITE,
-    };
+    let capability = Capability::new(Object::PageFrame(2), Rights::WRITE);
     let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
     for _ in 0..5 {
         cs.insert(capability).expect("eight slots hold five");
@@ -510,53 +477,152 @@ fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
     );
 }
 
-/// A slot number too wide for `usize` names nothing, on every target: on a 32-bit `usize`,
-/// truncation would let `2^32 + k` name slot `k`.
+/// **The high half of a key is its generation, never more index.** A key whose index matches an
+/// occupied slot but whose generation does not is stale, and a key whose low half is past the
+/// size names nothing, whatever its high half. A slot number too wide for the table stays
+/// [`Error::NoSuchSlot`] to `insert_at`, which takes an index rather than a key.
 #[test]
-fn a_slot_past_the_width_of_usize_names_nothing() {
+fn the_high_half_of_a_key_is_its_generation() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        },
-    )
-    .unwrap();
-    for slot in [1u64 << 32, (1 << 32) + 1, u64::MAX] {
-        assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
-        assert_eq!(cs.delete(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
-        let again = Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        };
+    cs.insert_at(0, Capability::new(Object::Console, Rights::READ))
+        .unwrap();
+    for bits in [1u64 << 32, (1 << 32) + 1, (u64::from(u32::MAX) << 32) | 3] {
+        let key = Key::from_bits(bits);
+        assert_eq!(cs.get(key).err(), Some(Error::StaleKey), "{bits:#x}");
+        assert_eq!(cs.remove(key).err(), Some(Error::StaleKey), "{bits:#x}");
+    }
+    for bits in [16, u64::from(u32::MAX), u64::MAX] {
+        let key = Key::from_bits(bits);
+        assert_eq!(cs.get(key).err(), Some(Error::NoSuchSlot), "{bits:#x}");
+        assert_eq!(cs.remove(key).err(), Some(Error::NoSuchSlot), "{bits:#x}");
+    }
+    for slot in [16, 1u64 << 32, u64::MAX] {
+        let again = Capability::new(Object::Console, Rights::READ);
         assert_eq!(
             cs.insert_at(slot, again).err(),
             Some(Error::NoSuchSlot),
             "{slot:#x}"
         );
     }
-    assert!(cs.get(0).is_ok());
+    assert!(cs.get(fresh(0)).is_ok());
+}
+
+/// **A refilled slot answers to its new key only.** Each of the three doors that fill a slot
+/// hands back a key at the slot's new generation, and the old key stays stale beside it.
+#[test]
+fn a_refilled_slot_answers_to_its_new_key_only() {
+    let held = |n| Capability::new(Object::PageFrame(n), Rights::READ);
+    let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
+    let old = cs.insert(held(1)).unwrap();
+    cs.remove(old).unwrap();
+    let by_insert = cs.insert(held(2)).unwrap();
+    assert_eq!(by_insert.index(), old.index());
+    assert_eq!(by_insert.generation(), 1);
+    assert_eq!(cs.get(old), Err(Error::StaleKey));
+    assert_eq!(cs.get(by_insert), Ok(held(2)));
+
+    cs.remove(by_insert).unwrap();
+    let by_floor = cs.insert_at_or_above(0, held(3)).unwrap();
+    assert_eq!(by_floor.generation(), 2);
+    cs.remove(by_floor).unwrap();
+    let by_index = cs.insert_at(0, held(4)).unwrap();
+    assert_eq!(by_index, Key::new(0, 3));
+    for stale in [old, by_insert, by_floor] {
+        assert_eq!(cs.get(stale), Err(Error::StaleKey));
+    }
+    assert_eq!(cs.iter().next(), Some((by_index, held(4))));
+    // A sweep advances the counter too.
+    assert_eq!(cs.remove_matching(|_| true), 1);
+    assert_eq!(cs.get(by_index), Err(Error::StaleKey));
+}
+
+/// **A slot whose counter runs out is retired, not reused.** Its last removal would bring the
+/// counter back to zero, where the slot's first keys would match again, so the slot leaves the
+/// free set for good: no door fills it, and the walks skip it.
+#[test]
+fn a_slot_whose_counter_runs_out_is_retired() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 3> = CapabilityTable::new();
+    cs.set_generation(1, u32::MAX);
+    let last = cs.insert_at(1, held).unwrap();
+    assert_eq!(last.generation(), u32::MAX);
+    cs.remove(last).unwrap();
+    assert_eq!(cs.retired_mask(), [0b010, 0, 0, 0]);
+    assert_eq!(cs.free_mask(), [0b101, 0, 0, 0]);
+    assert_eq!(cs.occupied_word(0), 0);
+    assert_eq!(cs.get(last), Err(Error::StaleKey));
+    assert_eq!(
+        cs.get(fresh(1)),
+        Err(Error::NoSuchSlot),
+        "zero matches, but holds nothing"
+    );
+    assert_eq!(cs.insert_at(1, held), Err(Error::NoSuchSlot));
+    assert_eq!(cs.insert(held), Ok(fresh(0)));
+    assert_eq!(cs.insert(held), Ok(fresh(2)));
+    assert_eq!(cs.insert(held), Err(Error::NoFreeSlot));
+    assert_eq!(cs.insert_at_or_above(1, held), Err(Error::NoFreeSlot));
+    assert_eq!(
+        cs.capacity(),
+        3,
+        "a retired slot still counts toward the capacity"
+    );
+    assert_eq!(cs.remove_matching(|_| true), 2);
+    assert!(cs.is_empty());
+}
+
+/// A key goes to its word and back unchanged, and prints as its two halves.
+#[test]
+fn a_key_is_its_word_and_prints_its_halves() {
+    extern crate std;
+    for bits in [0, 3, 1 << 32, u64::MAX] {
+        assert_eq!(Key::from_bits(bits).bits(), bits);
+    }
+    assert_eq!(Key::new(3, 1).bits(), (1 << 32) | 3);
+    assert_eq!(
+        std::format!("{:?}", Key::new(3, 1)),
+        "Key { index: 3, generation: 1 }"
+    );
 }
 
 /// A sweep may keep state between slots, which is why it takes `FnMut`, as `retain` does.
 #[test]
-fn a_sweep_may_count_what_it_deletes() {
+fn a_sweep_may_count_what_it_removes() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     for _ in 0..3 {
-        cs.insert(Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        })
-        .unwrap();
+        cs.insert(Capability::new(Object::Console, Rights::READ))
+            .unwrap();
     }
     let mut seen = 0;
-    cs.delete_matching(|_| {
+    let emptied = cs.remove_matching(|_| {
         seen += 1;
         true
     });
     assert_eq!(seen, 3);
+    assert_eq!(emptied, 3, "the sweep miscounted what it emptied");
     assert!(cs.is_empty());
+}
+
+/// `remove_matching` counts only the slots it emptied, so a sweep that reached nothing says so.
+#[test]
+fn a_sweep_counts_only_what_it_emptied() {
+    let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
+    cs.insert(Capability::new(Object::Console, Rights::READ))
+        .unwrap();
+    cs.insert(Capability::new(Object::PageFrame(1), Rights::READ))
+        .unwrap();
+    assert_eq!(cs.remove_matching(|o| *o == Object::PageFrame(1)), 1);
+    assert_eq!(cs.remove_matching(|o| *o == Object::PageFrame(1)), 0);
+    assert_eq!(cs.get(fresh(0)).map(|c| *c.object()), Ok(Object::Console));
+}
+
+/// `remove` hands back what it took, so a caller can file the capability elsewhere.
+#[test]
+fn remove_hands_back_the_capability() {
+    let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
+    let held = Capability::new(Object::PageFrame(9), Rights::READ.union(Rights::GRANT));
+    let slot = cs.insert(held).unwrap();
+    assert_eq!(cs.remove(slot), Ok(held));
+    assert_eq!(cs.remove(slot), Err(Error::StaleKey));
 }
 
 /// `Error` prints, so it sits behind `?` into a boxed error.
@@ -579,16 +645,20 @@ fn an_empty_slot_is_no_larger_than_a_capability() {
         size_of::<Capability<u64>>()
     );
     assert_eq!(size_of::<Capability<u64>>(), 16);
-    // 64 slots of 16 bytes, the four `u64` free words and three `u16` counts, rounded to eight.
-    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1064);
+    // 64 slots of 16 bytes, 64 four-byte counters, the four `u64` free words, the four `u64`
+    // retired words and three `u16` counts, rounded to eight.
+    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1352);
+    // At the bound: 4,096 bytes of slots, 1,024 of counters and 70 of bookkeeping, rounded.
+    assert_eq!(size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(), 5192);
+    assert_eq!(size_of::<Key>(), 8);
 }
 
-/// The marker bit is no right: `from_bits` drops bit 31 with every other undefined bit, and
+/// The marker bit is no right: `from_bits_truncate` drops bit 31 with every other undefined bit, and
 /// `Debug` shows the rights alone.
 #[test]
 fn the_marker_bit_is_no_right() {
-    assert_eq!(Rights::from_bits(u32::MAX), Rights::ALL);
-    assert_eq!(Rights::from_bits(1 << 31), Rights::NONE);
+    assert_eq!(Rights::from_bits_truncate(u32::MAX), Rights::ALL);
+    assert_eq!(Rights::from_bits_truncate(1 << 31), Rights::NONE);
     assert_eq!(Rights::NONE.bits(), 0);
     assert_eq!(Rights::ALL.bits(), 0b11_1111);
     extern crate std;
@@ -603,19 +673,16 @@ fn the_marker_bit_is_no_right() {
 /// filling cannot grow it.
 #[test]
 fn a_table_sized_at_creation_answers_to_its_size() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::ALL,
-    };
-    assert!(CapabilityTable::<Object, 8>::with_size(9).is_none());
-    let mut cs = CapabilityTable::<Object, 8>::with_size(5).unwrap();
-    assert_eq!((cs.size(), cs.capacity()), (5, 5));
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
+    assert!(CapabilityTable::<Object, 8>::with_capacity(9).is_none());
+    let mut cs = CapabilityTable::<Object, 8>::with_capacity(5).unwrap();
+    assert_eq!(cs.capacity(), 5);
     assert_eq!(cs.free_mask(), [0b1_1111, 0, 0, 0]);
     // A size that ends inside a later word sets that word's bits only up to the size.
-    let partial = CapabilityTable::<Object, 256>::with_size(100).unwrap();
+    let partial = CapabilityTable::<Object, 256>::with_capacity(100).unwrap();
     assert_eq!(partial.free_mask(), [u64::MAX, (1 << 36) - 1, 0, 0]);
     for want in 0..5 {
-        assert_eq!(cs.insert(capability(want)), Ok(want));
+        assert_eq!(cs.insert(capability(want)), Ok(fresh(want)));
     }
     assert_eq!(cs.insert(capability(9)), Err(Error::NoFreeSlot));
     assert_eq!(
@@ -623,13 +690,13 @@ fn a_table_sized_at_creation_answers_to_its_size() {
         Err(Error::NoFreeSlot)
     );
     assert_eq!(cs.insert_at(5, capability(9)), Err(Error::NoSuchSlot));
-    assert_eq!(cs.derive(6, Rights::READ), Err(Error::NoSuchSlot));
-    assert_eq!(cs.get(5), Err(Error::NoSuchSlot));
-    cs.delete_matching(|_| true);
+    assert_eq!(cs.derive(fresh(6), Rights::READ), Err(Error::NoSuchSlot));
+    assert_eq!(cs.get(fresh(5)), Err(Error::NoSuchSlot));
+    cs.remove_matching(|_| true);
     assert!(cs.is_empty());
-    assert_eq!(cs.size(), 5);
+    assert_eq!(cs.capacity(), 5);
     // A table of no slots holds nothing and refuses everything.
-    let mut none = CapabilityTable::<Object, 8>::with_size(0).unwrap();
+    let mut none = CapabilityTable::<Object, 8>::with_capacity(0).unwrap();
     assert_eq!(none.insert(capability(1)), Err(Error::NoFreeSlot));
     assert_eq!(none.free_mask(), [0; 4]);
 }
@@ -639,21 +706,21 @@ fn a_table_sized_at_creation_answers_to_its_size() {
 /// every word in order.
 #[test]
 fn the_free_slot_set_spans_its_words() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::READ,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
     let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
     assert_eq!(cs.free_mask(), [u64::MAX; 4]);
     for want in 0..MAXIMUM_SLOTS as u64 {
-        assert_eq!(cs.insert(capability(want % 3)), Ok(want));
+        assert_eq!(cs.insert(capability(want % 3)), Ok(fresh(want)));
     }
     assert_eq!(cs.free_mask(), [0; 4]);
-    cs.delete(200).unwrap();
-    cs.delete(65).unwrap();
+    cs.remove(fresh(200)).unwrap();
+    cs.remove(fresh(65)).unwrap();
     assert_eq!(cs.free_mask(), [0, 1 << 1, 0, 1 << 8]);
-    assert_eq!(cs.insert_at_or_above(66, capability(0)), Ok(200));
-    assert_eq!(cs.insert(capability(2)), Ok(65));
+    assert_eq!(
+        cs.insert_at_or_above(66, capability(0)).map(Key::index),
+        Ok(200)
+    );
+    assert_eq!(cs.insert(capability(2)).map(Key::index), Ok(65));
     assert_eq!(
         cs.insert_at_or_above(255, capability(0)),
         Err(Error::NoFreeSlot)
@@ -664,17 +731,20 @@ fn the_free_slot_set_spans_its_words() {
     );
     // The walk visits every occupied slot of every word, lowest first.
     extern crate std;
-    let slots: std::vec::Vec<u64> = cs.iter().map(|(slot, _)| slot).collect();
+    let slots: std::vec::Vec<u64> = cs.iter().map(|(key, _)| key.index() as u64).collect();
     assert_eq!(
         slots,
         (0..MAXIMUM_SLOTS as u64).collect::<std::vec::Vec<_>>()
     );
     // The sweep reaches every word: a third of the slots hold object 1.
-    cs.delete_matching(|o| *o == Object::PageFrame(1));
-    assert_eq!(cs.used(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
-    assert!(cs.iter().all(|(_, c)| c.object != Object::PageFrame(1)));
+    cs.remove_matching(|o| *o == Object::PageFrame(1));
+    assert_eq!(cs.len(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
+    assert!(cs.iter().all(|(_, c)| *c.object() != Object::PageFrame(1)));
     assert_eq!(cs.free_mask()[3] & (1 << 62), 0, "slot 254 holds object 2");
     assert_ne!(cs.free_mask()[3] & (1 << 61), 0, "slot 253 held object 1");
     // A floor in a later word lands there.
-    assert_eq!(cs.insert_at_or_above(130, capability(1)), Ok(130));
+    assert_eq!(
+        cs.insert_at_or_above(130, capability(1)).map(Key::index),
+        Ok(130)
+    );
 }

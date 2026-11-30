@@ -1,15 +1,15 @@
 Falsifies `capability_table::subset_is_reflexive`.
 
-The defect: the negation dropped from `is_subset_of`, `self.bits() & other.bits()` instead of
+The defect: the negation dropped from `is_subset`, `self.bits() & other.bits()` instead of
 `self.bits() & !other.bits()`. A missing `!` is an ordinary typo and the compiler cannot see it,
 since both spellings are `u32 & u32 == 0`.
 
-Expected to fail: `assert!(a.is_subset_of(a))`, for any `a` with a bit set.
+Expected to fail: `assert!(a.is_subset(a))`, for any `a` with a bit set.
 
 **This record is honest about being weak, and that is why it is worth having.** It is
 the tree's clearest tautology: it proves `a & !a == 0`. The
 patch above does turn it red, so it is not decorative, but every mutation of
-`is_subset_of` that reaches this harness also reaches `subset_matches_allows` and
+`is_subset` that reaches this harness also reaches `subset_matches_allows` and
 `derive_never_widens_rights`, while the reverse is false (see
 subset_matches_allows.patch, which this harness survives). A harness whose falsification
 set is a strict subset of another's adds no discrimination to the suite. Nothing here
@@ -18,10 +18,10 @@ proposes deleting it; the record is what lets somebody argue about that with evi
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -130,7 +130,7 @@
- 
-     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on.
-     pub const fn is_subset_of(self, other: Rights) -> bool {
+@@ -146,7 +146,7 @@
+     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
+     /// named as `BTreeSet::is_subset` is.
+     pub const fn is_subset(self, other: Rights) -> bool {
 -        self.bits() & !other.bits() == 0
 +        self.bits() & other.bits() == 0
      }

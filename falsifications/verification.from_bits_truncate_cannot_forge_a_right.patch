@@ -1,0 +1,22 @@
+Falsifies `capability_table::from_bits_truncate_cannot_forge_a_right`.
+
+The defect: the mask dropped from `Rights::from_bits_truncate`, `Rights::from_word(bits)` instead of
+`Rights::from_word(bits & Rights::ALL.bits())`. `from_bits_truncate` takes a word from an untrusted caller,
+so this is the exact shape of a real hole: the caller hands the table owner a u32 and the
+owner believes all 32 bits of it.
+
+Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL))`, on any
+`raw` with a bit from 6 to 30 set (bit 31 is the marker).
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -120,7 +120,7 @@
+     /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
+     /// `from_bits` would refuse it.
+     pub const fn from_bits_truncate(bits: u32) -> Rights {
+-        Rights::from_word(bits & Rights::ALL.bits())
++        Rights::from_word(bits)
+     }
+ 
+     /// Every right either side holds.
