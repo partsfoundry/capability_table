@@ -20,6 +20,8 @@ sentence beside it.
 - `Error` is `#[non_exhaustive]`, so a later release can add a reason without breaking a `match`.
 - `Rights::from_bits` is now `from_bits_truncate`, the name `bitflags` gives a constructor that drops
   unknown bits. The behaviour is the same.
+- `delete` is now `remove` and hands back the capability it took, as `Vec::remove` does.
+  `delete_matching` is now `remove_matching` and answers how many slots it emptied.
 
 ## BUGS
 

@@ -404,7 +404,7 @@ mod storage {
 
         /// The occupied slots of word `word`, as a mask: `free`'s complement, restricted to the
         /// slots below the size (inverting `free` alone would set the bits above it).
-        /// [`delete_matching`](super::CapabilityTable::delete_matching) walks these so a sweep
+        /// [`remove_matching`](super::CapabilityTable::remove_matching) walks these so a sweep
         /// costs a table's occupancy, not its capacity.
         pub(super) fn occupied_word(&self, word: usize) -> u64 {
             !self.free[word] & all_free_word(self.size_slots as usize, word)
@@ -551,16 +551,28 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         self.get(from)?.delegate(rights)
     }
 
-    /// Drop a capability. The object may still exist; **we simply can no longer name it.**
-    pub fn delete(&mut self, slot: u64) -> Result<(), Error> {
+    /// **Take a capability out of the table and hand it back.** The object may still exist; the
+    /// table simply can no longer name it. The caller may drop the capability or file it
+    /// elsewhere, as `Vec::remove` and `HashMap::remove` hand back what they took.
+    ///
+    /// ```
+    /// use capability_table::{Capability, CapabilityTable, Error, Rights};
+    ///
+    /// let mut table: CapabilityTable<u32, 8> = CapabilityTable::new();
+    /// let slot = table.insert(Capability::new(7, Rights::READ))?;
+    /// assert_eq!(table.remove(slot)?, Capability::new(7, Rights::READ));
+    /// assert_eq!(table.remove(slot), Err(Error::NoSuchSlot));
+    /// # Ok::<(), Error>(())
+    /// ```
+    #[doc(alias = "delete")]
+    pub fn remove(&mut self, slot: u64) -> Result<Capability<O>, Error> {
         let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;
-        self.empty(slot).ok_or(Error::NoSuchSlot)?;
-        Ok(())
+        self.empty(slot).ok_or(Error::NoSuchSlot)
     }
 
     /// **The occupied slots, lowest first, as `(slot, capability)`**: a read-only walk that costs a
     /// table's occupancy and not its capacity, because it follows the occupied masks as
-    /// [`delete_matching`](Self::delete_matching) does.
+    /// [`remove_matching`](Self::remove_matching) does.
     pub fn iter(&self) -> impl Iterator<Item = (u64, Capability<O>)> + '_ {
         (0..Self::WORDS).flat_map(move |word| {
             set_bits(self.occupied_word(word)).filter_map(move |bit| {
@@ -570,19 +582,24 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         })
     }
 
-    /// Delete every occupied slot whose object satisfies `matches`, in place: the revocation
-    /// sweeps' primitive, behaviorally a `get`-then-`delete` per slot. It reads each slot once and
-    /// walks the occupied masks, not `0..N`, because a sweep visits every thread's table for every
-    /// frame a revocation touches and should cost what a table holds, not its capacity.
-    pub fn delete_matching(&mut self, mut matches: impl FnMut(&O) -> bool) {
+    /// Empty every occupied slot whose object satisfies `matches`, in place, and answer how many
+    /// it emptied: the revocation sweep's primitive, behaviorally a `get`-then-`remove` per slot.
+    /// It reads each slot once and walks the occupied masks, not `0..N`, because a sweep may visit
+    /// many tables for every object it revokes and should cost what a table holds, not its
+    /// capacity. The count lets a sweep tell a revocation that reached nothing from one that did.
+    #[doc(alias = "delete_matching")]
+    pub fn remove_matching(&mut self, mut matches: impl FnMut(&O) -> bool) -> usize {
+        let mut emptied = 0;
         for word in 0..Self::WORDS {
             for bit in set_bits(self.occupied_word(word)) {
                 let slot = word * u64::BITS as usize + bit;
                 if matches!(self.slot(slot), Some(c) if matches(&c.object)) {
                     self.empty(slot);
+                    emptied += 1;
                 }
             }
         }
+        emptied
     }
 }
 
@@ -753,7 +770,7 @@ mod verification {
     /// **The occupancy count is the slots, for every reachable table state.**
     ///
     /// A drifted count reports a high-water mark that was never true. Covers both freeing paths,
-    /// `delete` and `delete_matching`; `any_capability_table` builds through `insert_at`.
+    /// `remove` and `remove_matching`; `any_capability_table` builds through `insert_at`.
     ///
     /// The bound: every size up to [`PROOF_STORAGE`], 67 slots, assumed below, and every slot
     /// index, through one symbolic position. `#[kani::unwind(5)]`: the longest loops are over
@@ -776,10 +793,10 @@ mod verification {
         // The sweep, which frees any number of slots in one pass and is the other freeing path.
         // It runs first, on the window's arbitrary state, so its walk sees at most three bits.
         let wanted: u8 = kani::any();
-        cs.delete_matching(|o| *o == wanted);
+        cs.remove_matching(|o| *o == wanted);
         assert!(
             is_count_right_at(&cs, position),
-            "delete_matching left the count behind"
+            "remove_matching left the count behind"
         );
 
         // The floor insert, and a targeted insert at a slot that may be occupied, which refuses.
@@ -801,10 +818,10 @@ mod verification {
         );
 
         let slot: u64 = kani::any();
-        let _ = cs.delete(slot);
+        let _ = cs.remove(slot);
         assert!(
             is_count_right_at(&cs, position),
-            "delete left the count behind"
+            "remove left the count behind"
         );
 
         // And the mark never fell while all that was happening, which is what makes it a mark.
@@ -835,10 +852,10 @@ mod verification {
         // The sweep runs first, on the window's arbitrary state, so its walk sees at most three
         // bits.
         let wanted: u8 = kani::any();
-        cs.delete_matching(|o| *o == wanted);
+        cs.remove_matching(|o| *o == wanted);
         assert!(
             is_free_set_right_at(&cs, position),
-            "wrong after delete_matching"
+            "wrong after remove_matching"
         );
 
         let _ = cs.insert(capability());
@@ -850,8 +867,8 @@ mod verification {
             "wrong after insert_at_or_above"
         );
 
-        let _ = cs.delete(kani::any());
-        assert!(is_free_set_right_at(&cs, position), "wrong after delete");
+        let _ = cs.remove(kani::any());
+        assert!(is_free_set_right_at(&cs, position), "wrong after remove");
 
         let _ = cs.insert_at(kani::any(), capability());
         assert!(is_free_set_right_at(&cs, position), "wrong after insert_at");
@@ -888,9 +905,9 @@ mod verification {
         match operation {
             0 => landed = cs.insert_at_or_above(floor, capability).ok(),
             1 => drop(cs.insert(capability)),
-            2 => drop(cs.delete(kani::any())),
+            2 => drop(cs.remove(kani::any())),
             3 => drop(cs.insert_at(kani::any(), capability)),
-            _ => cs.delete_matching(|o| *o == wanted),
+            _ => drop(cs.remove_matching(|o| *o == wanted)),
         }
         assert!(cs.peak() >= before, "the mark fell");
         if let Some(slot) = landed {
@@ -898,18 +915,18 @@ mod verification {
         }
     }
 
-    /// Falsification: replayable `falsifications/verification.a_deleted_capability_stays_deleted.patch`
+    /// Falsification: replayable `falsifications/verification.a_removed_capability_stays_removed.patch`
     /// **Consume-on-use is final.** For every table state and every slot (in bounds or not), once
-    /// `delete` succeeds the slot answers `NoSuchSlot` to both `get` and a second `delete`. This is
-    /// the mechanism that makes a one-shot reply capability one-shot: the caller of `delete` removes
+    /// `remove` succeeds the slot answers `NoSuchSlot` to both `get` and a second `remove`. This is
+    /// the mechanism that makes a one-shot reply capability one-shot: the caller of `remove` removes
     /// it the instant it is invoked. The bound: every size up to [`PROOF_STORAGE`], assumed below.
     #[kani::proof]
-    fn a_deleted_capability_stays_deleted() {
+    fn a_removed_capability_stays_removed() {
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
         let slot: u64 = kani::any();
-        if cs.delete(slot).is_ok() {
+        if cs.remove(slot).is_ok() {
             // The storage itself, before the accessors, so the claim rests on the array rather than
             // on two readers of it.
             assert!(
@@ -917,17 +934,17 @@ mod verification {
                 "the slot still holds a capability"
             );
             assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot));
-            assert_eq!(cs.delete(slot).err(), Some(Error::NoSuchSlot));
+            assert_eq!(cs.remove(slot).err(), Some(Error::NoSuchSlot));
         }
     }
 
-    /// Falsification: replayable `falsifications/verification.delete_touches_only_its_slot.patch`
+    /// Falsification: replayable `falsifications/verification.remove_touches_only_its_slot.patch`
     /// **Delete is slot-local.** Deleting any slot, in bounds or not, leaves every other slot
     /// exactly as it was. A server holding one-shot Reply capabilities for two callers consumes
     /// one and must still hold the other, or answering caller A would silently orphan caller B.
     /// The bound: every size up to [`PROOF_STORAGE`], assumed below.
     #[kani::proof]
-    fn delete_touches_only_its_slot() {
+    fn remove_touches_only_its_slot() {
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
@@ -937,7 +954,7 @@ mod verification {
         kani::assume(other < PROOF_STORAGE as u64);
 
         let before = cs.get(other);
-        let _ = cs.delete(victim);
+        let _ = cs.remove(victim);
         assert_eq!(cs.get(other), before);
     }
 

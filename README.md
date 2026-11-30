@@ -26,7 +26,8 @@ size, which is part of the type.
   finding one reads at most four words, and a lookup by slot costs one bounds check. `insert` takes the lowest free slot, `insert_at_or_above` the lowest at or above a
   floor, and `insert_at` a named empty slot; none overwrites a live capability. `derive` returns
   a copy of a slot with narrowed rights, for the caller to file in this table or another,
-  `delete` empties a slot, `delete_matching` empties every slot whose object matches, and `iter`
+  `remove` empties a slot and hands back what it held, `remove_matching` empties every slot whose
+  object matches and answers how many, and `iter`
   walks the occupied slots in order. `used` and `capacity` count the slots in use and the size.
 - With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
   has reached, with that table's capacity.
@@ -80,9 +81,9 @@ includes every state of every table of up to three slots, and every slot index.
   mutator.
 - `the_peak_never_falls_and_a_floor_insert_stays_above_its_floor`: no operation lowers a table's
   high-water mark, and `insert_at_or_above` never lands below its floor.
-- `a_deleted_capability_stays_deleted`: once `delete` succeeds, the slot answers `NoSuchSlot` to
-  `get` and to a second `delete`.
-- `delete_touches_only_its_slot`: deleting a slot leaves every other slot as it was.
+- `a_removed_capability_stays_removed`: once `remove` succeeds, the slot answers `NoSuchSlot` to
+  `get` and to a second `remove`.
+- `remove_touches_only_its_slot`: removing a slot leaves every other slot as it was.
 - `derive_never_widens_rights`: a successful `derive` returns exactly the rights asked for, and they
   are within the source's.
 - `delegation_needs_grant_and_never_widens`: `delegate` succeeds exactly when the source holds

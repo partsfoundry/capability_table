@@ -18,7 +18,7 @@ fn the_occupied_mask_is_exactly_the_occupied_slots() {
     cs.insert_at(2, capability(1)).unwrap();
     cs.insert_at(5, capability(2)).unwrap();
     assert_eq!(cs.occupied_word(0), 0b0010_0100);
-    cs.delete(2).unwrap();
+    cs.remove(2).unwrap();
     assert_eq!(cs.occupied_word(0), 0b0010_0000);
     let mut full: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(full.occupied_word(0), 0);
@@ -49,12 +49,12 @@ fn a_new_capability_table_can_name_nothing() {
     }
 }
 
-/// `delete_matching` is `get`-then-`delete` over every slot, done in place: everything the
+/// `remove_matching` is `get`-then-`remove` over every slot, done in place: everything the
 /// predicate matches goes, and **a non-matching neighbor survives untouched**, rights and all.
 /// The second half is the property worth the test: a revocation sweep that took a bystander's
 /// capability would be a denial of service wearing a security fix's clothes.
 #[test]
-fn delete_matching_takes_the_matched_and_spares_the_neighbor() {
+fn remove_matching_takes_the_matched_and_spares_the_neighbor() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(0, Capability::new(Object::PageFrame(0x1000), Rights::READ))
         .unwrap();
@@ -63,7 +63,7 @@ fn delete_matching_takes_the_matched_and_spares_the_neighbor() {
     cs.insert_at(15, Capability::new(Object::PageFrame(0x2000), Rights::ALL))
         .unwrap();
 
-    cs.delete_matching(|o| matches!(o, Object::PageFrame(_)));
+    cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
 
     // Both frames are gone, wherever they sat, including the last slot.
     assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
@@ -187,7 +187,7 @@ fn iter_walks_the_occupied_slots_in_order() {
     cs.insert_at(40, capability(4)).unwrap();
     cs.insert_at(3, capability(1)).unwrap();
     cs.insert_at(63, capability(6)).unwrap();
-    cs.delete(40).unwrap();
+    cs.remove(40).unwrap();
     let mut walk = cs.iter();
     assert_eq!(walk.next(), Some((3, capability(1))));
     assert_eq!(walk.next(), Some((63, capability(6))));
@@ -215,9 +215,9 @@ fn deleting_a_capability_makes_the_object_unnameable() {
     cs.insert_at(0, Capability::new(Object::Console, Rights::ALL))
         .unwrap();
 
-    cs.delete(0).unwrap();
+    cs.remove(0).unwrap();
     assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
-    assert_eq!(cs.delete(0).err(), Some(Error::NoSuchSlot));
+    assert_eq!(cs.remove(0).err(), Some(Error::NoSuchSlot));
 }
 
 #[test]
@@ -268,8 +268,8 @@ fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
     assert_eq!(cs.free_mask(), [0; 4], "a full table is zero words");
     assert_eq!(cs.insert(capability), Err(Error::NoFreeSlot));
 
-    cs.delete(20).unwrap();
-    cs.delete(7).unwrap();
+    cs.remove(20).unwrap();
+    cs.remove(7).unwrap();
     assert_eq!(cs.free_mask(), [(1 << 20) | (1 << 7), 0, 0, 0]);
     assert_eq!(cs.insert(capability), Ok(7), "lowest hole first");
     assert_eq!(cs.insert(capability), Ok(20));
@@ -407,13 +407,13 @@ fn the_peak_records_what_was_reached_and_never_what_is_left() {
     assert_eq!((cs.used(), cs.peak()), (3, 3));
 
     // And emptying it does not lower the mark.
-    cs.delete(0).expect("slot 0 is occupied");
-    cs.delete_matching(|o| matches!(o, Object::PageFrame(_)));
+    cs.remove(0).expect("slot 0 is occupied");
+    cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
     assert_eq!((cs.used(), cs.peak()), (0, 3));
 
-    // Refusals leave the count alone. Both of `insert_at`'s, and `delete`'s.
+    // Refusals leave the count alone. Both of `insert_at`'s, and `remove`'s.
     assert!(cs.insert_at(9, capability).is_err());
-    assert!(cs.delete(1).is_err());
+    assert!(cs.remove(1).is_err());
     assert_eq!((cs.used(), cs.peak()), (0, 3));
 
     // A full table refuses, and the mark is the capacity rather than one past it.
@@ -456,7 +456,7 @@ fn a_slot_past_the_width_of_usize_names_nothing() {
         .unwrap();
     for slot in [1u64 << 32, (1 << 32) + 1, u64::MAX] {
         assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
-        assert_eq!(cs.delete(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
+        assert_eq!(cs.remove(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
         let again = Capability::new(Object::Console, Rights::READ);
         assert_eq!(
             cs.insert_at(slot, again).err(),
@@ -469,19 +469,43 @@ fn a_slot_past_the_width_of_usize_names_nothing() {
 
 /// A sweep may keep state between slots, which is why it takes `FnMut`, as `retain` does.
 #[test]
-fn a_sweep_may_count_what_it_deletes() {
+fn a_sweep_may_count_what_it_removes() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     for _ in 0..3 {
         cs.insert(Capability::new(Object::Console, Rights::READ))
             .unwrap();
     }
     let mut seen = 0;
-    cs.delete_matching(|_| {
+    let emptied = cs.remove_matching(|_| {
         seen += 1;
         true
     });
     assert_eq!(seen, 3);
+    assert_eq!(emptied, 3, "the sweep miscounted what it emptied");
     assert!(cs.is_empty());
+}
+
+/// `remove_matching` counts only the slots it emptied, so a sweep that reached nothing says so.
+#[test]
+fn a_sweep_counts_only_what_it_emptied() {
+    let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
+    cs.insert(Capability::new(Object::Console, Rights::READ))
+        .unwrap();
+    cs.insert(Capability::new(Object::PageFrame(1), Rights::READ))
+        .unwrap();
+    assert_eq!(cs.remove_matching(|o| *o == Object::PageFrame(1)), 1);
+    assert_eq!(cs.remove_matching(|o| *o == Object::PageFrame(1)), 0);
+    assert_eq!(cs.get(0).map(|c| *c.object()), Ok(Object::Console));
+}
+
+/// `remove` hands back what it took, so a caller can file the capability elsewhere.
+#[test]
+fn remove_hands_back_the_capability() {
+    let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
+    let held = Capability::new(Object::PageFrame(9), Rights::READ.union(Rights::GRANT));
+    let slot = cs.insert(held).unwrap();
+    assert_eq!(cs.remove(slot), Ok(held));
+    assert_eq!(cs.remove(slot), Err(Error::NoSuchSlot));
 }
 
 /// `Error` prints, so it sits behind `?` into a boxed error.
@@ -547,7 +571,7 @@ fn a_table_sized_at_creation_answers_to_its_size() {
     assert_eq!(cs.insert_at(5, capability(9)), Err(Error::NoSuchSlot));
     assert_eq!(cs.derive(6, Rights::READ), Err(Error::NoSuchSlot));
     assert_eq!(cs.get(5), Err(Error::NoSuchSlot));
-    cs.delete_matching(|_| true);
+    cs.remove_matching(|_| true);
     assert!(cs.is_empty());
     assert_eq!(cs.size(), 5);
     // A table of no slots holds nothing and refuses everything.
@@ -568,8 +592,8 @@ fn the_free_slot_set_spans_its_words() {
         assert_eq!(cs.insert(capability(want % 3)), Ok(want));
     }
     assert_eq!(cs.free_mask(), [0; 4]);
-    cs.delete(200).unwrap();
-    cs.delete(65).unwrap();
+    cs.remove(200).unwrap();
+    cs.remove(65).unwrap();
     assert_eq!(cs.free_mask(), [0, 1 << 1, 0, 1 << 8]);
     assert_eq!(cs.insert_at_or_above(66, capability(0)), Ok(200));
     assert_eq!(cs.insert(capability(2)), Ok(65));
@@ -589,7 +613,7 @@ fn the_free_slot_set_spans_its_words() {
         (0..MAXIMUM_SLOTS as u64).collect::<std::vec::Vec<_>>()
     );
     // The sweep reaches every word: a third of the slots hold object 1.
-    cs.delete_matching(|o| *o == Object::PageFrame(1));
+    cs.remove_matching(|o| *o == Object::PageFrame(1));
     assert_eq!(cs.used(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
     assert!(cs.iter().all(|(_, c)| *c.object() != Object::PageFrame(1)));
     assert_eq!(cs.free_mask()[3] & (1 << 62), 0, "slot 254 holds object 2");
