@@ -18,11 +18,11 @@ assertion, on any table state whose named slot was occupied: `get` answers
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -594,7 +594,6 @@
+@@ -607,7 +607,6 @@
          pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
              let capability = self.slots.get_mut(slot)?.take()?;
              let generation = self.generations[slot].wrapping_add(1);
 -            self.generations[slot] = generation;
              let bit = 1u64 << (slot % WORD_BITS);
-             if generation == 0 {
+             if generation > MAXIMUM_GENERATION {
                  self.retired[slot / WORD_BITS] |= bit;

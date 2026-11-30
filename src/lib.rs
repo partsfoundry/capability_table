@@ -262,10 +262,12 @@ impl core::error::Error for Error {}
 /// **The name of one slot of a [`CapabilityTable`], at one generation.** Every door that takes
 /// a slot takes a key, and every door that fills a slot hands one back.
 ///
-/// The low 32 bits are the slot's index and the high 32 bits are the slot's generation counter
+/// The low 16 bits are the slot's index and the high 48 bits are the slot's generation counter
 /// when the key was made. Each removal advances the counter, so a key outlives its capability
 /// only as a refusal: the table answers [`Error::StaleKey`] to it, even after the slot is filled
-/// again. A slot named by [`CapabilityTable::insert_at`] for the first time has generation zero,
+/// again. A slot whose counter has reached its last value, 2^48 - 1, is retired by its next
+/// removal and never filled again, so no key comes back round to match. A slot reused once every
+/// microsecond retires after about nine years. A slot named by [`CapabilityTable::insert_at`] for the first time has generation zero,
 /// so a fixed slot's first key is the index itself.
 ///
 /// The name `Key` is provisional.
@@ -288,12 +290,19 @@ impl core::error::Error for Error {}
 pub struct Key(u64);
 
 /// The bits of a [`Key`] that hold the slot index; the generation sits above them.
-const INDEX_BITS: u32 = 32;
+const INDEX_BITS: u32 = 16;
+
+/// The mask of the index bits of a [`Key`].
+const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
+
+/// **The last generation a slot has**, 2^48 - 1, the most that fit above the index bits. The
+/// removal of a capability at this generation retires the slot instead of freeing it.
+const MAXIMUM_GENERATION: u64 = u64::MAX >> INDEX_BITS;
 
 impl Key {
     /// The key of slot `index` at `generation`.
-    const fn new(index: usize, generation: u32) -> Key {
-        Key(((generation as u64) << INDEX_BITS) | index as u64)
+    const fn new(index: usize, generation: u64) -> Key {
+        Key((generation << INDEX_BITS) | index as u64)
     }
 
     /// **A key from its raw word**, for a key that crossed a boundary as an integer. Every word is
@@ -310,13 +319,13 @@ impl Key {
 
     /// The slot this key names.
     const fn index(self) -> usize {
-        // The index is the low 32 bits, which fit every `usize` this crate builds for.
-        (self.0 & (u32::MAX as u64)) as usize
+        // The index is the low 16 bits, which fit every `usize` this crate builds for.
+        (self.0 & INDEX_MASK) as usize
     }
 
     /// The generation this key was made at.
-    const fn generation(self) -> u32 {
-        (self.0 >> INDEX_BITS) as u32
+    const fn generation(self) -> u64 {
+        self.0 >> INDEX_BITS
     }
 }
 
@@ -352,6 +361,9 @@ const WORD_BITS: usize = u64::BITS as usize;
 // The bound fills its words exactly, and the counts that hold a slot number fit their `u16`.
 const _: () = assert!(MAXIMUM_SLOTS % WORD_BITS == 0);
 const _: () = assert!(MAXIMUM_SLOTS <= u16::MAX as usize);
+// Every slot index fits the index bits of a key, and the generation takes the rest of the word.
+const _: () = assert!(MAXIMUM_SLOTS - 1 <= INDEX_MASK as usize);
+const _: () = assert!(MAXIMUM_GENERATION == (1 << 48) - 1);
 
 pub use storage::CapabilityTable;
 
@@ -365,7 +377,7 @@ pub use storage::CapabilityTable;
 mod storage {
     #[cfg(all(target_has_atomic = "32", feature = "peak"))]
     use super::note_peak;
-    use super::{Capability, Error, FREE_WORDS, Key, MAXIMUM_SLOTS, WORD_BITS};
+    use super::{Capability, Error, FREE_WORDS, Key, MAXIMUM_GENERATION, MAXIMUM_SLOTS, WORD_BITS};
 
     /// A capability table: a flat array of capabilities, each slot an object and its rights,
     /// rather than a tree of table objects.
@@ -382,8 +394,8 @@ mod storage {
         free: [u64; FREE_WORDS],
         /// **Each slot's generation counter**, advanced by every removal, so a key made before the
         /// removal no longer matches. Starts at zero.
-        generations: [u32; N],
-        /// **Bit set means the slot is retired**: its counter has run through every value, so it
+        generations: [u64; N],
+        /// **Bit set means the slot is retired**: its counter has passed its last value, so it
         /// is never filled again and no key can come back round to match. Neither free nor
         /// occupied, and only ever set below the size.
         retired: [u64; FREE_WORDS],
@@ -561,8 +573,9 @@ mod storage {
         /// Set the counter of the empty `slot`, for the proofs and the tests: a state that real
         /// use reaches only after `generation` removals of that slot.
         #[cfg(any(test, kani))]
-        pub(super) fn set_generation(&mut self, slot: usize, generation: u32) {
+        pub(super) fn set_generation(&mut self, slot: usize, generation: u64) {
             assert!(self.slot(slot).is_none() && !self.is_retired(slot));
+            assert!(generation <= MAXIMUM_GENERATION);
             self.generations[slot] = generation;
         }
 
@@ -588,15 +601,15 @@ mod storage {
         /// **Door two: take whatever is in `slot`**, leaving it empty. `None` if `slot` is out of
         /// range or already empty, and then nothing changes. Advances the slot's generation, so
         /// every key made before stops matching, sets the slot's free bit and counts the loss.
-        /// When the counter wraps back to zero the slot is retired instead of freed: a key from its
-        /// first generation would otherwise match again. `peak` is untouched: a mark that fell when
+        /// When the counter passes its last value, 2^48 - 1, the slot is retired instead of freed: a
+        /// key from its first generation would otherwise match once the counter came round. `peak` is untouched: a mark that fell when
         /// the table drained would report what a program holds, not what it reached.
         pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
             let capability = self.slots.get_mut(slot)?.take()?;
             let generation = self.generations[slot].wrapping_add(1);
             self.generations[slot] = generation;
             let bit = 1u64 << (slot % WORD_BITS);
-            if generation == 0 {
+            if generation > MAXIMUM_GENERATION {
                 self.retired[slot / WORD_BITS] |= bit;
             } else {
                 self.free[slot / WORD_BITS] |= bit;
@@ -899,10 +912,11 @@ mod verification {
             if slot >= size {
                 continue;
             }
-            let generation: u32 = kani::any();
+            let generation: u64 = kani::any();
+            kani::assume(generation <= MAXIMUM_GENERATION);
             cs.set_generation(slot, generation);
             let state: u8 = kani::any();
-            if state == 1 || (state == 2 && generation == u32::MAX) {
+            if state == 1 || (state == 2 && generation == MAXIMUM_GENERATION) {
                 let key = cs
                     .insert_at(
                         slot as u64,

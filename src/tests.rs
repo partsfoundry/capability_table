@@ -1,4 +1,5 @@
 use super::*;
+use crate::MAXIMUM_GENERATION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Object {
@@ -477,26 +478,39 @@ fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
     );
 }
 
-/// **The high half of a key is its generation, never more index.** A key whose index matches an
-/// occupied slot but whose generation does not is stale, and a key whose low half is past the
-/// size names nothing, whatever its high half. A slot number too wide for the table stays
+/// **The high 48 bits of a key are its generation, never more index.** A key whose index matches an
+/// occupied slot but whose generation does not is stale, and a key whose low 16 bits are past the
+/// size names nothing, whatever its generation bits. A slot number too wide for the table stays
 /// [`Error::NoSuchSlot`] to `insert_at`, which takes an index rather than a key.
 #[test]
 fn the_high_half_of_a_key_is_its_generation() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(0, Capability::new(Object::Console, Rights::READ))
         .unwrap();
-    for bits in [1u64 << 32, (1 << 32) + 1, (u64::from(u32::MAX) << 32) | 3] {
+    for bits in [
+        1u64 << 16,
+        (1 << 16) + 1,
+        (1 << 32) + 1,
+        (MAXIMUM_GENERATION << 16) | 3,
+    ] {
         let key = Key::from_bits(bits);
         assert_eq!(cs.get(key).err(), Some(Error::StaleKey), "{bits:#x}");
         assert_eq!(cs.remove(key).err(), Some(Error::StaleKey), "{bits:#x}");
     }
-    for bits in [16, u64::from(u32::MAX), u64::MAX] {
+    for bits in [
+        16,
+        255,
+        256,
+        0xFFFF,
+        u64::from(u32::MAX),
+        (1 << 16) | 16,
+        u64::MAX,
+    ] {
         let key = Key::from_bits(bits);
         assert_eq!(cs.get(key).err(), Some(Error::NoSuchSlot), "{bits:#x}");
         assert_eq!(cs.remove(key).err(), Some(Error::NoSuchSlot), "{bits:#x}");
     }
-    for slot in [16, 1u64 << 32, u64::MAX] {
+    for slot in [16, 1u64 << 16, 1u64 << 32, u64::MAX] {
         let again = Capability::new(Object::Console, Rights::READ);
         assert_eq!(
             cs.insert_at(slot, again).err(),
@@ -536,26 +550,25 @@ fn a_refilled_slot_answers_to_its_new_key_only() {
     assert_eq!(cs.get(by_index), Err(Error::StaleKey));
 }
 
-/// **A slot whose counter runs out is retired, not reused.** Its last removal would bring the
-/// counter back to zero, where the slot's first keys would match again, so the slot leaves the
+/// **A slot whose counter runs out is retired, not reused.** Its removal at the last generation,
+/// 2^48 - 1, would bring the counter round to zero, where the slot's first keys would match
+/// again, so the slot leaves the
 /// free set for good: no door fills it, and the walks skip it.
 #[test]
 fn a_slot_whose_counter_runs_out_is_retired() {
     let held = Capability::new(Object::Console, Rights::READ);
     let mut cs: CapabilityTable<Object, 3> = CapabilityTable::new();
-    cs.set_generation(1, u32::MAX);
+    cs.set_generation(1, MAXIMUM_GENERATION);
     let last = cs.insert_at(1, held).unwrap();
-    assert_eq!(last.generation(), u32::MAX);
+    assert_eq!(last.generation(), MAXIMUM_GENERATION);
+    assert_eq!(MAXIMUM_GENERATION, (1 << 48) - 1);
     cs.remove(last).unwrap();
     assert_eq!(cs.retired_mask(), [0b010, 0, 0, 0]);
     assert_eq!(cs.free_mask(), [0b101, 0, 0, 0]);
     assert_eq!(cs.occupied_word(0), 0);
     assert_eq!(cs.get(last), Err(Error::StaleKey));
-    assert_eq!(
-        cs.get(fresh(1)),
-        Err(Error::NoSuchSlot),
-        "zero matches, but holds nothing"
-    );
+    assert_eq!(cs.get(fresh(1)), Err(Error::StaleKey));
+    assert_eq!(cs.get(Key::new(1, 0)), Err(Error::StaleKey));
     assert_eq!(cs.insert_at(1, held), Err(Error::NoSuchSlot));
     assert_eq!(cs.insert(held), Ok(fresh(0)));
     assert_eq!(cs.insert(held), Ok(fresh(2)));
@@ -570,14 +583,38 @@ fn a_slot_whose_counter_runs_out_is_retired() {
     assert!(cs.is_empty());
 }
 
+/// **One removal short of the last generation, a slot is freed and keeps going.** The slot
+/// retires only when the counter passes 2^48 - 1.
+#[test]
+fn a_slot_one_generation_short_of_the_last_is_reused() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 2> = CapabilityTable::new();
+    cs.set_generation(0, MAXIMUM_GENERATION - 1);
+    let key = cs.insert_at(0, held).unwrap();
+    cs.remove(key).unwrap();
+    assert_eq!(cs.retired_mask(), [0, 0, 0, 0]);
+    let next = cs.insert_at(0, held).unwrap();
+    assert_eq!(next.generation(), MAXIMUM_GENERATION);
+    assert_eq!(cs.get(key), Err(Error::StaleKey));
+    cs.remove(next).unwrap();
+    assert_eq!(cs.retired_mask(), [1, 0, 0, 0]);
+}
+
 /// A key goes to its word and back unchanged, and prints as its two halves.
 #[test]
 fn a_key_is_its_word_and_prints_its_halves() {
     extern crate std;
-    for bits in [0, 3, 1 << 32, u64::MAX] {
+    for bits in [0, 3, 1 << 16, 1 << 32, u64::MAX] {
         assert_eq!(Key::from_bits(bits).bits(), bits);
     }
-    assert_eq!(Key::new(3, 1).bits(), (1 << 32) | 3);
+    assert_eq!(Key::new(3, 1).bits(), (1 << 16) | 3);
+    assert_eq!(Key::new(0xFFFF, 0).bits(), 0xFFFF);
+    assert_eq!(Key::new(3, MAXIMUM_GENERATION).bits(), (u64::MAX << 16) | 3);
+    let last = Key::new(0xFFFF, MAXIMUM_GENERATION);
+    assert_eq!(
+        (last.index(), last.generation()),
+        (0xFFFF, MAXIMUM_GENERATION)
+    );
     assert_eq!(
         std::format!("{:?}", Key::new(3, 1)),
         "Key { index: 3, generation: 1 }"
@@ -645,11 +682,11 @@ fn an_empty_slot_is_no_larger_than_a_capability() {
         size_of::<Capability<u64>>()
     );
     assert_eq!(size_of::<Capability<u64>>(), 16);
-    // 64 slots of 16 bytes, 64 four-byte counters, the four `u64` free words, the four `u64`
+    // 64 slots of 16 bytes, 64 eight-byte counters, the four `u64` free words, the four `u64`
     // retired words and three `u16` counts, rounded to eight.
-    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1352);
-    // At the bound: 4,096 bytes of slots, 1,024 of counters and 70 of bookkeeping, rounded.
-    assert_eq!(size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(), 5192);
+    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1608);
+    // At the bound: 4,096 bytes of slots, 2,048 of counters and 70 of bookkeeping, rounded.
+    assert_eq!(size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(), 6216);
     assert_eq!(size_of::<Key>(), 8);
 }
 
