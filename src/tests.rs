@@ -12,10 +12,7 @@ enum Object {
 /// themselves.
 #[test]
 fn the_occupied_mask_is_exactly_the_occupied_slots() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::ALL,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
     let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
     assert_eq!(cs.occupied_word(0), 0);
     cs.insert_at(2, capability(1)).unwrap();
@@ -59,30 +56,12 @@ fn a_new_capability_table_can_name_nothing() {
 #[test]
 fn delete_matching_takes_the_matched_and_spares_the_neighbor() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::PageFrame(0x1000),
-            rights: Rights::READ,
-        },
-    )
-    .unwrap();
-    cs.insert_at(
-        1,
-        Capability {
-            object: Object::Console,
-            rights: Rights::WRITE,
-        },
-    )
-    .unwrap();
-    cs.insert_at(
-        15,
-        Capability {
-            object: Object::PageFrame(0x2000),
-            rights: Rights::ALL,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::PageFrame(0x1000), Rights::READ))
+        .unwrap();
+    cs.insert_at(1, Capability::new(Object::Console, Rights::WRITE))
+        .unwrap();
+    cs.insert_at(15, Capability::new(Object::PageFrame(0x2000), Rights::ALL))
+        .unwrap();
 
     cs.delete_matching(|o| matches!(o, Object::PageFrame(_)));
 
@@ -91,24 +70,18 @@ fn delete_matching_takes_the_matched_and_spares_the_neighbor() {
     assert_eq!(cs.get(15).err(), Some(Error::NoSuchSlot));
     // The bystander keeps its object and its rights.
     let survivor = cs.get(1).unwrap();
-    assert_eq!(survivor.object, Object::Console);
-    assert_eq!(survivor.rights, Rights::WRITE);
+    assert_eq!(*survivor.object(), Object::Console);
+    assert_eq!(survivor.rights(), Rights::WRITE);
 }
 
 /// You cannot fabricate a capability. There is nothing to guess.
 #[test]
 fn an_unheld_slot_is_not_permission_denied_it_is_nothing() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::WRITE,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::Console, Rights::WRITE))
+        .unwrap();
 
-    assert_eq!(cs.get(0).unwrap().object, Object::Console);
+    assert_eq!(*cs.get(0).unwrap().object(), Object::Console);
 
     // Every other slot, and every slot past the end.
     assert_eq!(cs.get(1).err(), Some(Error::NoSuchSlot));
@@ -124,10 +97,7 @@ fn derive_cannot_widen_rights() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(
         0,
-        Capability {
-            object: Object::PageFrame(0x1000),
-            rights: Rights::READ.union(Rights::GRANT),
-        },
+        Capability::new(Object::PageFrame(0x1000), Rights::READ.union(Rights::GRANT)),
     )
     .unwrap();
 
@@ -150,10 +120,10 @@ fn a_derived_capability_names_the_same_object_with_less_authority() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     cs.insert_at(
         0,
-        Capability {
-            object: Object::PageFrame(0x4000),
-            rights: Rights::READ.union(Rights::WRITE).union(Rights::GRANT),
-        },
+        Capability::new(
+            Object::PageFrame(0x4000),
+            Rights::READ.union(Rights::WRITE).union(Rights::GRANT),
+        ),
     )
     .unwrap();
 
@@ -163,9 +133,9 @@ fn a_derived_capability_names_the_same_object_with_less_authority() {
     let original = cs.get(0).unwrap();
     let copy = cs.get(5).unwrap();
 
-    assert_eq!(original.object, copy.object, "not the same object");
-    assert!(original.rights.allows(Rights::WRITE));
-    assert!(!copy.rights.allows(Rights::WRITE), "the copy kept WRITE");
+    assert_eq!(*original.object(), *copy.object(), "not the same object");
+    assert!(original.rights().allows(Rights::WRITE));
+    assert!(!copy.rights().allows(Rights::WRITE), "the copy kept WRITE");
 }
 
 /// Deriving from an empty slot fails. You cannot lend what you do not hold.
@@ -180,10 +150,7 @@ fn you_cannot_delegate_what_you_do_not_hold() {
 #[test]
 fn a_capability_without_grant_cannot_be_passed_on() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    let source = Capability {
-        object: Object::Console,
-        rights: Rights::READ.union(Rights::WRITE),
-    };
+    let source = Capability::new(Object::Console, Rights::READ.union(Rights::WRITE));
     cs.insert_at(0, source).unwrap();
 
     assert_eq!(
@@ -201,13 +168,10 @@ fn a_capability_without_grant_cannot_be_passed_on() {
 /// a right the source lacks as `CannotWiden`.
 #[test]
 fn delegate_narrows_to_what_was_asked_and_refuses_more() {
-    let source = Capability {
-        object: Object::PageFrame(0x8000),
-        rights: Rights::READ.union(Rights::GRANT),
-    };
+    let source = Capability::new(Object::PageFrame(0x8000), Rights::READ.union(Rights::GRANT));
     let copy = source.delegate(Rights::READ).unwrap();
-    assert_eq!(copy.object, source.object);
-    assert_eq!(copy.rights, Rights::READ);
+    assert_eq!(*copy.object(), *source.object());
+    assert_eq!(copy.rights(), Rights::READ);
     assert_eq!(
         source.delegate(Rights::WRITE).err(),
         Some(Error::CannotWiden)
@@ -217,10 +181,7 @@ fn delegate_narrows_to_what_was_asked_and_refuses_more() {
 /// `iter` walks exactly the occupied slots, lowest first, and agrees with `get`.
 #[test]
 fn iter_walks_the_occupied_slots_in_order() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::READ,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
     let mut cs: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(cs.iter().count(), 0);
     cs.insert_at(40, capability(4)).unwrap();
@@ -240,10 +201,7 @@ fn iter_walks_the_occupied_slots_in_order() {
 /// different facts.
 #[test]
 fn an_occupied_slot_is_not_a_full_table() {
-    let capability = Capability {
-        object: Object::Console,
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::Console, Rights::READ);
     let mut cs: CapabilityTable<Object, 2> = CapabilityTable::new();
     cs.insert_at(0, capability).unwrap();
     assert_eq!(cs.insert_at(0, capability), Err(Error::SlotOccupied));
@@ -254,14 +212,8 @@ fn an_occupied_slot_is_not_a_full_table() {
 #[test]
 fn deleting_a_capability_makes_the_object_unnameable() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::ALL,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::Console, Rights::ALL))
+        .unwrap();
 
     cs.delete(0).unwrap();
     assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
@@ -286,10 +238,7 @@ fn rights_arithmetic() {
 /// `MAXIMUM_SLOTS` (the bound test ties it, writing the same word).
 #[test]
 fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
-    let capability = Capability {
-        object: Object::PageFrame(3),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(3), Rights::READ);
     // Full at the most a table may have.
     let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
     for _ in 0..MAXIMUM_SLOTS {
@@ -310,10 +259,7 @@ fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
 /// slot `insert` takes, lowest first, because the kernel's Reply mint relies on first-free.
 #[test]
 fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
-    let capability = Capability {
-        object: Object::PageFrame(1),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 64> = CapabilityTable::new();
     assert_eq!(cs.free_mask(), [u64::MAX, 0, 0, 0]);
     for want in 0..64u64 {
@@ -342,10 +288,7 @@ fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
 #[test]
 fn a_full_table_says_so() {
     let mut cs: CapabilityTable<Object, 2> = CapabilityTable::new();
-    let capability = Capability {
-        object: Object::Console,
-        rights: Rights::ALL,
-    };
+    let capability = Capability::new(Object::Console, Rights::ALL);
     assert_eq!(cs.insert(capability), Ok(0));
     assert_eq!(cs.insert(capability), Ok(1));
     assert_eq!(cs.insert(capability).err(), Some(Error::NoFreeSlot));
@@ -356,10 +299,7 @@ fn a_full_table_says_so() {
 #[test]
 fn insert_at_or_above_respects_its_floor() {
     let mut t: CapabilityTable<u8, 64> = CapabilityTable::new();
-    let capability = |o| Capability {
-        object: o,
-        rights: Rights::ALL,
-    };
+    let capability = |o| Capability::new(o, Rights::ALL);
     assert_eq!(t.insert_at_or_above(12, capability(1)), Ok(12));
     assert_eq!(t.insert_at_or_above(12, capability(2)), Ok(13));
     assert_eq!(
@@ -425,12 +365,9 @@ fn rights_bits_are_the_wire_format() {
 #[test]
 fn insert_at_fills_exactly_the_named_slot() {
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    let capability = Capability {
-        object: Object::PageFrame(7),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(7), Rights::READ);
     assert_eq!(cs.insert_at(2, capability), Ok(2));
-    assert_eq!(cs.get(2).unwrap().object, Object::PageFrame(7));
+    assert_eq!(*cs.get(2).unwrap().object(), Object::PageFrame(7));
     assert!(!cs.is_empty());
     // The other slots are still empty, so it did not spray.
     assert_eq!(cs.get(0).err(), Some(Error::NoSuchSlot));
@@ -450,10 +387,7 @@ fn insert_at_fills_exactly_the_named_slot() {
 /// missed one would be invisible: the number would simply be a little too low, forever.
 #[test]
 fn the_peak_records_what_was_reached_and_never_what_is_left() {
-    let capability = Capability {
-        object: Object::PageFrame(1),
-        rights: Rights::READ,
-    };
+    let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
     assert_eq!((cs.used(), cs.peak()), (0, 0));
 
@@ -490,10 +424,7 @@ fn the_peak_records_what_was_reached_and_never_what_is_left() {
 /// by every instantiation in the binary, including the other tests in this module.
 #[test]
 fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
-    let capability = Capability {
-        object: Object::PageFrame(2),
-        rights: Rights::WRITE,
-    };
+    let capability = Capability::new(Object::PageFrame(2), Rights::WRITE);
     let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
     for _ in 0..5 {
         cs.insert(capability).expect("eight slots hold five");
@@ -515,21 +446,12 @@ fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
 #[test]
 fn a_slot_past_the_width_of_usize_names_nothing() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
-    cs.insert_at(
-        0,
-        Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        },
-    )
-    .unwrap();
+    cs.insert_at(0, Capability::new(Object::Console, Rights::READ))
+        .unwrap();
     for slot in [1u64 << 32, (1 << 32) + 1, u64::MAX] {
         assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
         assert_eq!(cs.delete(slot).err(), Some(Error::NoSuchSlot), "{slot:#x}");
-        let again = Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        };
+        let again = Capability::new(Object::Console, Rights::READ);
         assert_eq!(
             cs.insert_at(slot, again).err(),
             Some(Error::NoSuchSlot),
@@ -544,11 +466,8 @@ fn a_slot_past_the_width_of_usize_names_nothing() {
 fn a_sweep_may_count_what_it_deletes() {
     let mut cs: CapabilityTable<Object, 16> = CapabilityTable::new();
     for _ in 0..3 {
-        cs.insert(Capability {
-            object: Object::Console,
-            rights: Rights::READ,
-        })
-        .unwrap();
+        cs.insert(Capability::new(Object::Console, Rights::READ))
+            .unwrap();
     }
     let mut seen = 0;
     cs.delete_matching(|_| {
@@ -603,10 +522,7 @@ fn the_marker_bit_is_no_right() {
 /// filling cannot grow it.
 #[test]
 fn a_table_sized_at_creation_answers_to_its_size() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::ALL,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
     assert!(CapabilityTable::<Object, 8>::with_size(9).is_none());
     let mut cs = CapabilityTable::<Object, 8>::with_size(5).unwrap();
     assert_eq!((cs.size(), cs.capacity()), (5, 5));
@@ -639,10 +555,7 @@ fn a_table_sized_at_creation_answers_to_its_size() {
 /// every word in order.
 #[test]
 fn the_free_slot_set_spans_its_words() {
-    let capability = |n| Capability {
-        object: Object::PageFrame(n),
-        rights: Rights::READ,
-    };
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
     let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
     assert_eq!(cs.free_mask(), [u64::MAX; 4]);
     for want in 0..MAXIMUM_SLOTS as u64 {
@@ -672,7 +585,7 @@ fn the_free_slot_set_spans_its_words() {
     // The sweep reaches every word: a third of the slots hold object 1.
     cs.delete_matching(|o| *o == Object::PageFrame(1));
     assert_eq!(cs.used(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
-    assert!(cs.iter().all(|(_, c)| c.object != Object::PageFrame(1)));
+    assert!(cs.iter().all(|(_, c)| *c.object() != Object::PageFrame(1)));
     assert_eq!(cs.free_mask()[3] & (1 << 62), 0, "slot 254 holds object 2");
     assert_ne!(cs.free_mask()[3] & (1 << 61), 0, "slot 253 held object 1");
     // A floor in a later word lands there.

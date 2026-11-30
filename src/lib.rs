@@ -144,10 +144,35 @@ impl core::fmt::Debug for Rights {
 /// A capability: **an object, and what you may do with it.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capability<O> {
+    object: O,
+    rights: Rights,
+}
+
+impl<O> Capability<O> {
+    /// **A capability to `object` carrying `rights`.** Building one is not a grant of authority by
+    /// itself: authority exists only where a table holds the capability, and a table only ever
+    /// narrows what it was given.
+    ///
+    /// ```
+    /// use capability_table::{Capability, Rights};
+    ///
+    /// let handle = Capability::new(7u32, Rights::READ);
+    /// assert_eq!(*handle.object(), 7);
+    /// assert_eq!(handle.rights(), Rights::READ);
+    /// ```
+    pub const fn new(object: O, rights: Rights) -> Self {
+        Self { object, rights }
+    }
+
     /// What this capability names.
-    pub object: O,
-    /// What the holder may do with it.
-    pub rights: Rights,
+    pub const fn object(&self) -> &O {
+        &self.object
+    }
+
+    /// What the holder may do with the object.
+    pub const fn rights(&self) -> Rights {
+        self.rights
+    }
 }
 
 impl<O: Copy> Capability<O> {
@@ -164,10 +189,7 @@ impl<O: Copy> Capability<O> {
         if !rights.is_subset_of(self.rights) {
             return Err(Error::CannotWiden);
         }
-        Ok(Capability {
-            object: self.object,
-            rights,
-        })
+        Ok(Capability::new(self.object, rights))
     }
 }
 
@@ -177,10 +199,7 @@ impl<O> Capability<O> {
     /// a parent. The harness `split_never_widens_rights` proves it, so a spend-only (`GRANT`-less)
     /// budget cannot split itself a `GRANT`-bearing child.
     pub fn mint_child(&self, object: O) -> Capability<O> {
-        Capability {
-            object,
-            rights: self.rights,
-        }
+        Capability::new(object, self.rights)
     }
 }
 
@@ -681,10 +700,7 @@ mod verification {
             if slot < size && kani::any() {
                 cs.insert_at(
                     slot as u64,
-                    Capability {
-                        object: kani::any(),
-                        rights: Rights::from_word(kani::any()),
-                    },
+                    Capability::new(kani::any(), Rights::from_word(kani::any())),
                 )
                 .unwrap();
             }
@@ -761,10 +777,7 @@ mod verification {
         // The floor insert, and a targeted insert at a slot that may be occupied, which refuses.
         let _ = cs.insert_at_or_above(
             kani::any(),
-            Capability {
-                object: kani::any(),
-                rights: Rights::from_word(kani::any()),
-            },
+            Capability::new(kani::any(), Rights::from_word(kani::any())),
         );
         assert!(
             is_count_right_at(&cs, position),
@@ -772,10 +785,7 @@ mod verification {
         );
         let _ = cs.insert_at(
             kani::any(),
-            Capability {
-                object: kani::any(),
-                rights: Rights::from_word(kani::any()),
-            },
+            Capability::new(kani::any(), Rights::from_word(kani::any())),
         );
         assert!(
             is_count_right_at(&cs, position),
@@ -808,10 +818,7 @@ mod verification {
     #[kani::unwind(5)]
     fn the_free_mask_is_the_empty_slots() {
         let position = any_position();
-        let capability = || Capability {
-            object: kani::any(),
-            rights: Rights::from_word(kani::any()),
-        };
+        let capability = || Capability::new(kani::any(), Rights::from_word(kani::any()));
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
@@ -860,10 +867,7 @@ mod verification {
     #[kani::proof]
     #[kani::unwind(5)]
     fn the_peak_never_falls_and_a_floor_insert_stays_above_its_floor() {
-        let capability = Capability {
-            object: kani::any(),
-            rights: Rights::from_word(kani::any()),
-        };
+        let capability = Capability::new(kani::any(), Rights::from_word(kani::any()));
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
@@ -944,20 +948,14 @@ mod verification {
         let size: usize = kani::any();
         kani::assume((1..=PROOF_STORAGE).contains(&size));
         let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_size(size).unwrap();
-        cs.insert_at(
-            0,
-            Capability {
-                object: 0u8,
-                rights: source_rights,
-            },
-        )
-        .unwrap();
+        cs.insert_at(0, Capability::new(0u8, source_rights))
+            .unwrap();
 
         if let Ok(derived) = cs.derive(0, requested) {
             // In raw bits, not through `is_subset_of`: `derive` guards on that predicate, so a
             // claim phrased through it would hold for any consistently wrong `is_subset_of`.
             assert_eq!(
-                derived.rights.0.get() & !source_rights.0.get(),
+                derived.rights().0.get() & !source_rights.0.get(),
                 0,
                 "a derived capability holds a right the source did not",
             );
@@ -968,8 +966,8 @@ mod verification {
             );
             // And it holds exactly what was asked: no silent grant of more, no silent clamp to
             // less. Field equality, so no predicate stands between the claim and the bits.
-            assert_eq!(derived.rights.0.get(), requested.0.get());
-            assert_eq!(derived.object, 0u8);
+            assert_eq!(derived.rights().0.get(), requested.0.get());
+            assert_eq!(*derived.object(), 0u8);
         }
     }
 
@@ -983,27 +981,24 @@ mod verification {
     #[kani::proof]
     fn delegation_needs_grant_and_never_widens() {
         const GRANT_BIT: u32 = 1 << 2;
-        let source = Capability {
-            object: 5u8,
-            rights: Rights::from_word(kani::any()),
-        };
+        let source = Capability::new(5u8, Rights::from_word(kani::any()));
         let requested = Rights::from_word(kani::any());
 
         match source.delegate(requested) {
             Ok(copy) => {
                 assert_ne!(
-                    source.rights.0.get() & GRANT_BIT,
+                    source.rights().0.get() & GRANT_BIT,
                     0,
                     "a capability without GRANT was passed on"
                 );
-                assert_eq!(copy.rights.0.get() & !source.rights.0.get(), 0);
-                assert_eq!(copy.rights.0.get(), requested.0.get());
-                assert_eq!(copy.object, 5u8);
+                assert_eq!(copy.rights().0.get() & !source.rights().0.get(), 0);
+                assert_eq!(copy.rights().0.get(), requested.0.get());
+                assert_eq!(*copy.object(), 5u8);
             }
-            Err(Error::GrantRequired) => assert_eq!(source.rights.0.get() & GRANT_BIT, 0),
+            Err(Error::GrantRequired) => assert_eq!(source.rights().0.get() & GRANT_BIT, 0),
             Err(Error::CannotWiden) => {
-                assert_ne!(source.rights.0.get() & GRANT_BIT, 0);
-                assert_ne!(requested.0.get() & !source.rights.0.get(), 0);
+                assert_ne!(source.rights().0.get() & GRANT_BIT, 0);
+                assert_ne!(requested.0.get() & !source.rights().0.get(), 0);
             }
             Err(_) => panic!("delegate gave an answer it has no reason for"),
         }
@@ -1018,22 +1013,20 @@ mod verification {
     /// rights down a budget tree never increase.
     #[kani::proof]
     fn split_never_widens_rights() {
-        let parent = Capability {
-            object: 7u8,
-            rights: Rights::from_word(kani::any()),
-        };
+        let parent = Capability::new(7u8, Rights::from_word(kani::any()));
         let child_object: u8 = kani::any();
 
         let child = parent.mint_child(child_object);
 
         // Exactly the parent's, for every one of the 2^31 rights words: inheritance, not a grant.
         assert_eq!(
-            child.rights, parent.rights,
+            child.rights(),
+            parent.rights(),
             "an inheriting mint changed the child's rights",
         );
         // The weaker relation the capability model is phrased in, which the above implies.
-        assert!(child.rights.is_subset_of(parent.rights));
-        assert_eq!(child.object, child_object);
+        assert!(child.rights().is_subset_of(parent.rights()));
+        assert_eq!(*child.object(), child_object);
     }
 }
 

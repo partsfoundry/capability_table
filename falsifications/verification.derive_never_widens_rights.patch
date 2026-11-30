@@ -4,14 +4,14 @@ The defect: the two operands swapped inside `Rights::is_subset_of`, so the predi
 answers "does `other` fit inside `self`" while every caller reads it as the opposite.
 This is the single most plausible error in a one-line bitwise predicate.
 
-Expected to fail: `assert_eq!(derived.rights.0.get() & !source_rights.0.get(), 0)` in
+Expected to fail: `assert_eq!(derived.rights().0.get() & !source_rights.0.get(), 0)` in
 `derive_never_widens_rights`, on a request holding a bit the source lacks.
 
 **This record discriminates where an earlier one did not.** Applied to an older harness,
 exactly this diff left ten of the crate's twelve harnesses green, the central theorem among
 them, because the theorem asserted
-`derived.rights.is_subset_of(source_rights)` while `derive` guards on
-`rights.is_subset_of(source.rights)`: one wrong predicate satisfied both sides. The harness
+`derived.rights().is_subset_of(source_rights)` while `derive` guards on
+`rights.is_subset_of(source.rights())`: one wrong predicate satisfied both sides. The harness
 now states the subset relation as `x & !y == 0`, which the implementation does not get
 to choose, and this diff turns it red.
 

@@ -1,9 +1,9 @@
 Falsifies `capability_table::from_bits_cannot_forge_a_right`.
 
 The defect: the mask dropped from `Rights::from_bits`, `Rights::from_word(bits)` instead of
-`Rights::from_word(bits & Rights::ALL.bits())`. `from_bits` takes an attacker-controlled system call
-register, so this is the exact shape of a real hole: userspace hands the kernel a u32 and
-the kernel believes all 32 bits of it.
+`Rights::from_word(bits & Rights::ALL.bits())`. `from_bits` takes a word from an untrusted caller,
+so this is the exact shape of a real hole: the caller hands the table owner a u32 and the
+owner believes all 32 bits of it.
 
 Expected to fail: `assert!(Rights::from_bits(raw).is_subset_of(Rights::ALL))`, on any
 `raw` with a bit from 5 to 30 set (bit 31 is the marker).
