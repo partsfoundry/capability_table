@@ -21,14 +21,14 @@ size, which is part of the type.
 - `Capability<O>` is an object and its rights. `delegate` copies it with narrower rights, and only
   when it holds `GRANT`. `mint_child` gives a new object the parent's rights exactly.
 - `CapabilityTable<O, N>` has storage for `N` capabilities (at most `MAXIMUM_SLOTS`, 256) and a
-  size chosen at creation: `new` takes all `N`, and `with_size` takes fewer. The size never changes,
-  and no slot at or above it is ever filled. The free slots are a set of four 64-bit words, so
+  capacity chosen at creation: `new` takes all `N`, and `with_capacity` takes fewer. The capacity
+  never changes, and no slot at or above it is ever filled. The free slots are a set of four 64-bit words, so
   finding one reads at most four words, and a lookup by slot costs one bounds check. `insert` takes the lowest free slot, `insert_at_or_above` the lowest at or above a
   floor, and `insert_at` a named empty slot; none overwrites a live capability. `derive` returns
   a copy of a slot with narrowed rights, for the caller to file in this table or another,
   `remove` empties a slot and hands back what it held, `remove_matching` empties every slot whose
   object matches and answers how many, and `iter`
-  walks the occupied slots in order. `used` and `capacity` count the slots in use and the size.
+  walks the occupied slots in order. `used` and `capacity` count the slots in use and the slots in all.
 - With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
   has reached, with that table's capacity.
 

@@ -282,7 +282,7 @@ mod storage {
     ///
     /// `N` is the storage, the most slots this type can hold. The table's size is chosen when it is
     /// made, at most `N`, and never changes: [`new`](Self::new) takes all `N`, and
-    /// [`with_size`](Self::with_size) fewer. A slot at or above the size is always empty, so a
+    /// [`with_capacity`](Self::with_capacity) fewer. A slot at or above the size is always empty, so a
     /// lookup needs no check beyond the array's own.
     pub struct CapabilityTable<O, const N: usize> {
         slots: [Option<Capability<O>>; N],
@@ -318,22 +318,31 @@ mod storage {
 
     impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         /// The free-slot words a table of this storage reads: enough for `N` slots, which
-        /// [`with_size`](Self::with_size) bounds by [`MAXIMUM_SLOTS`].
+        /// [`with_capacity`](Self::with_capacity) bounds by [`MAXIMUM_SLOTS`].
         pub(super) const WORDS: usize = N.div_ceil(WORD_BITS);
 
         /// **A brand-new process holds nothing**: it can name nothing until somebody hands it
         /// something. The table has all `N` slots.
         pub const fn new() -> Self {
-            match Self::with_size(N) {
+            match Self::with_capacity(N) {
                 Some(table) => table,
                 None => unreachable!(),
             }
         }
 
-        /// **An empty table of `size` slots**, or `None` when `size` is more than the storage
-        /// holds. The size never changes after: a slot a holder was told it may fill stays one it
-        /// may fill.
-        pub const fn with_size(size: usize) -> Option<Self> {
+        /// **An empty table of `capacity` slots**, or `None` when `capacity` is more than the
+        /// storage `N` holds. The capacity never changes after: a slot a holder was told it may
+        /// fill stays one it may fill. Unlike `Vec::with_capacity`, the number is a limit, not a
+        /// hint: the table never grows past it.
+        ///
+        /// ```
+        /// use capability_table::CapabilityTable;
+        ///
+        /// let table = CapabilityTable::<u32, 64>::with_capacity(16).unwrap();
+        /// assert_eq!(table.capacity(), 16);
+        /// assert!(CapabilityTable::<u32, 64>::with_capacity(65).is_none());
+        /// ```
+        pub const fn with_capacity(capacity: usize) -> Option<Self> {
             // The compile-time wall `MAXIMUM_SLOTS` describes, evaluated for each `N` that is
             // instantiated: the one constructor refuses storage the free-slot set cannot cover.
             const {
@@ -342,30 +351,32 @@ mod storage {
                     "a capability table has at most MAXIMUM_SLOTS slots"
                 );
             }
-            if size > N {
+            if capacity > N {
                 return None;
             }
             // One entry per word, written out: a `const fn` has no `for`, and a hand-advanced
             // counter is a loop nothing bounds. The array's type is `[u64; FREE_WORDS]`, so a
             // bound that changes the word count fails to compile here until the list follows.
             let free = [
-                all_free_word(size, 0),
-                all_free_word(size, 1),
-                all_free_word(size, 2),
-                all_free_word(size, 3),
+                all_free_word(capacity, 0),
+                all_free_word(capacity, 1),
+                all_free_word(capacity, 2),
+                all_free_word(capacity, 3),
             ];
             Some(CapabilityTable {
                 slots: [const { None }; N],
                 free,
                 // At most `N`, which the assertion bounds by `MAXIMUM_SLOTS`, which fits a `u16`.
-                size_slots: size as u16,
+                size_slots: capacity as u16,
                 used: 0,
                 peak: 0,
             })
         }
 
-        /// How many slots the table has, set when it was made.
-        pub const fn size(&self) -> usize {
+        /// How many slots the table has, set when it was made. [`capacity`] is the public door.
+        ///
+        /// [`capacity`]: super::CapabilityTable::capacity
+        pub(super) const fn size(&self) -> usize {
             self.size_slots as usize
         }
 
@@ -476,8 +487,9 @@ fn set_bits(mut word: u64) -> impl Iterator<Item = usize> {
 }
 
 impl<O: Copy, const N: usize> CapabilityTable<O, N> {
-    /// How many slots the table has, occupied or not: its [`size`](Self::size), chosen when it was
-    /// made and never changed. [`used`](Self::used) counts the occupied ones.
+    /// How many slots the table has, occupied or not: chosen when it was made, by
+    /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
+    /// [`used`](Self::used) counts the occupied ones.
     pub const fn capacity(&self) -> usize {
         self.size()
     }
@@ -718,7 +730,7 @@ mod verification {
     fn any_capability_table(size: usize) -> CapabilityTable<u8, PROOF_STORAGE> {
         let start: usize = kani::any();
         kani::assume(start == 0 || start == WINDOW_AT_THE_WORD_BOUNDARY);
-        let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_size(size)
+        let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_capacity(size)
             .expect("each harness assumes a size the storage holds");
         for offset in 0..WINDOW {
             let slot = start + offset;
@@ -972,7 +984,7 @@ mod verification {
 
         let size: usize = kani::any();
         kani::assume((1..=PROOF_STORAGE).contains(&size));
-        let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_size(size).unwrap();
+        let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_capacity(size).unwrap();
         cs.insert_at(0, Capability::new(0u8, source_rights))
             .unwrap();
 

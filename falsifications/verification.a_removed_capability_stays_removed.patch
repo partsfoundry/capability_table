@@ -15,7 +15,7 @@ are not reached, because the first panics.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -567,7 +567,7 @@
+@@ -579,7 +579,7 @@
      #[doc(alias = "delete")]
      pub fn remove(&mut self, slot: u64) -> Result<Capability<O>, Error> {
          let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;

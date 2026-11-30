@@ -553,12 +553,12 @@ fn the_marker_bit_is_no_right() {
 #[test]
 fn a_table_sized_at_creation_answers_to_its_size() {
     let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
-    assert!(CapabilityTable::<Object, 8>::with_size(9).is_none());
-    let mut cs = CapabilityTable::<Object, 8>::with_size(5).unwrap();
-    assert_eq!((cs.size(), cs.capacity()), (5, 5));
+    assert!(CapabilityTable::<Object, 8>::with_capacity(9).is_none());
+    let mut cs = CapabilityTable::<Object, 8>::with_capacity(5).unwrap();
+    assert_eq!(cs.capacity(), 5);
     assert_eq!(cs.free_mask(), [0b1_1111, 0, 0, 0]);
     // A size that ends inside a later word sets that word's bits only up to the size.
-    let partial = CapabilityTable::<Object, 256>::with_size(100).unwrap();
+    let partial = CapabilityTable::<Object, 256>::with_capacity(100).unwrap();
     assert_eq!(partial.free_mask(), [u64::MAX, (1 << 36) - 1, 0, 0]);
     for want in 0..5 {
         assert_eq!(cs.insert(capability(want)), Ok(want));
@@ -573,9 +573,9 @@ fn a_table_sized_at_creation_answers_to_its_size() {
     assert_eq!(cs.get(5), Err(Error::NoSuchSlot));
     cs.remove_matching(|_| true);
     assert!(cs.is_empty());
-    assert_eq!(cs.size(), 5);
+    assert_eq!(cs.capacity(), 5);
     // A table of no slots holds nothing and refuses everything.
-    let mut none = CapabilityTable::<Object, 8>::with_size(0).unwrap();
+    let mut none = CapabilityTable::<Object, 8>::with_capacity(0).unwrap();
     assert_eq!(none.insert(capability(1)), Err(Error::NoFreeSlot));
     assert_eq!(none.free_mask(), [0; 4]);
 }

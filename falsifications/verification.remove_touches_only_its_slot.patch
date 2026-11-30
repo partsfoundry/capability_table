@@ -14,7 +14,7 @@ before)`, on any table with an occupied slot other than the victim.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -567,7 +567,11 @@
+@@ -579,7 +579,11 @@
      #[doc(alias = "delete")]
      pub fn remove(&mut self, slot: u64) -> Result<Capability<O>, Error> {
          let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;
