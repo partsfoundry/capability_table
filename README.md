@@ -158,8 +158,6 @@ the assertion that the patch breaks. `git checkout -- src` reverts the patch.
 - `highest_seen` is one value for the whole program, across every table of every size, which suits
   a kernel and surprises a library. It is behind the `peak` feature, off by default, and exists only
   on targets with 32-bit atomics.
-- No enum is `#[non_exhaustive]`, so a variant added to `Error` after the first release breaks a
-  caller's `match`.
 
 ## Minimum Rust version
 

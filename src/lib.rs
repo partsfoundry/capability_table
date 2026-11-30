@@ -204,7 +204,11 @@ impl<O> Capability<O> {
 }
 
 /// Why a capability table operation was refused.
+///
+/// The enum is `#[non_exhaustive]`: a later release may add a reason, so a `match` outside this
+/// crate ends with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Error {
     /// **The slot is empty.** Note what this is *not*: it is not "permission denied." There is
     /// nothing there. The thing you tried to name does not exist, for you.

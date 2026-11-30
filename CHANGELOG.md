@@ -15,6 +15,9 @@ sentence beside it.
   slot-to-slot `derive` could not reach.
 - `put` and the per-table `peak` are gone: no slot is overwritten any more, and a program reads the
   high-water mark through `highest_seen`, behind the `peak` feature.
+- `Capability` keeps its fields private. `Capability::new` builds one, and `object` and `rights`
+  read it.
+- `Error` is `#[non_exhaustive]`, so a later release can add a reason without breaking a `match`.
 
 ## BUGS
 
