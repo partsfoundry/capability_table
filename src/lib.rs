@@ -1,9 +1,9 @@
-//! Capability tables: a file descriptor table that can point at anything.
+//! Capability tables: a table of handles that can point at anything, each carrying its rights.
 //!
-//! The table lives in the kernel's memory and a program sees only a slot number, so the
-//! unforgeability is an array and a bounds check. Pure logic, host-tested and Kani-proved; the
-//! owner supplies the object type and picks the size, which is part of the type, so creating a table
-//! allocates nothing.
+//! The table lives where its holder cannot write, and the holder sees only a key, so the
+//! unforgeability is an array, a bounds check and a compare. Pure logic, host-tested and
+//! Kani-proved; the owner supplies the object type and picks the size, which is part of the type,
+//! so creating a table allocates nothing.
 //!
 //! # Examples
 //!
@@ -78,9 +78,9 @@ impl Rights {
     /// `READ` that a receive and a reap take. An owner decides which objects consult it.
     pub const ENUMERATE: Rights = Rights::from_word(1 << 3);
 
-    /// **The right to add a thread to a process.** Held on a process capability, it lets a thread
-    /// under construction join that process without consuming the capability. An owner decides
-    /// which objects consult it.
+    /// **The right to attach something to the object.** Held on a container, it lets a new
+    /// member join the container without consuming the capability. An owner decides which
+    /// objects consult it.
     pub const BIND: Rights = Rights::from_word(1 << 4);
 
     /// **The right to revoke: to withdraw what was passed on from this capability.** Distinct from
@@ -211,9 +211,9 @@ impl<O: Copy> Capability<O> {
 
 impl<O> Capability<O> {
     /// **Mint a fresh capability to `object` with exactly this one's rights.** The mint site for
-    /// authority created outside [`CapabilityTable::derive`], such as carving a child budget out of
-    /// a parent. The harness `split_never_widens_rights` proves it, so a spend-only (`GRANT`-less)
-    /// budget cannot split itself a `GRANT`-bearing child.
+    /// authority created outside [`CapabilityTable::derive`], such as carving a child resource
+    /// out of a parent. The harness `split_never_widens_rights` proves it, so a `GRANT`-less parent
+    /// cannot mint itself a `GRANT`-bearing child.
     pub fn mint_child(&self, object: O) -> Capability<O> {
         Capability::new(object, self.rights)
     }
@@ -367,8 +367,8 @@ mod storage {
     use super::note_peak;
     use super::{Capability, Error, FREE_WORDS, Key, MAXIMUM_SLOTS, WORD_BITS};
 
-    /// A thread's capability table: a flat array, an fd table with a type tag on each entry,
-    /// rather than seL4's tree of `CNode` objects.
+    /// A capability table: a flat array of capabilities, each slot an object and its rights,
+    /// rather than a tree of table objects.
     ///
     /// `N` is the storage, the most slots this type can hold. The table's size is chosen when it is
     /// made, at most `N`, and never changes: [`new`](Self::new) takes all `N`, and
@@ -395,8 +395,8 @@ mod storage {
         /// sampled at a convenient moment is not one.
         used: u16,
         /// The largest `used` this table has ever held. **Never decreases**, which is the whole
-        /// point: the number a boot reports is what it *reached*, not what it happens to be holding
-        /// when somebody looks. `highest_seen`, behind the `peak` feature, reports it.
+        /// point: the number a program reports is what it *reached*, not what it happens to be
+        /// holding when somebody looks. `highest_seen`, behind the `peak` feature, reports it.
         peak: u16,
     }
 
@@ -418,7 +418,7 @@ mod storage {
         /// [`with_capacity`](Self::with_capacity) bounds by [`MAXIMUM_SLOTS`].
         pub(super) const WORDS: usize = N.div_ceil(WORD_BITS);
 
-        /// **A brand-new process holds nothing**: it can name nothing until somebody hands it
+        /// **A new table holds nothing**: its holder can name nothing until somebody hands it
         /// something. The table has all `N` slots.
         pub const fn new() -> Self {
             match Self::with_capacity(N) {
@@ -571,8 +571,8 @@ mod storage {
         pub(super) fn fill(&mut self, slot: usize, capability: Capability<O>) {
             self.slots[slot] = Some(capability);
             self.free[slot / WORD_BITS] &= !(1u64 << (slot % WORD_BITS));
-            // Wrapping, because the wrap cannot happen and this is on every reply-capability mint
-            // (release builds check overflow). `used` counts occupied slots
+            // Wrapping, because the wrap cannot happen and this is on every insert (release
+            // builds check overflow). `used` counts occupied slots
             // (`the_count_is_the_slots` proves it), this slot was empty, so the result is at most
             // the size, which `MAXIMUM_SLOTS` bounds below `u16::MAX`.
             self.used = self.used.wrapping_add(1);
@@ -654,9 +654,9 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         self.slot(slot).ok_or(Error::NoSuchSlot)
     }
 
-    /// Put a capability in the first free slot. Used at spawn, to hand a process its world, and
-    /// on every `CALL` for the one-shot Reply, which is why it is one `trailing_zeros` per word
-    /// and not a scan of the slots (see the free-slot set's own doc).
+    /// Put a capability in the first free slot. An owner may call it for every short-lived
+    /// capability it hands out, which is why it is one `trailing_zeros` per word and not a scan of
+    /// the slots (see the free-slot set's own doc).
     pub fn insert(&mut self, capability: Capability<O>) -> Result<Key, Error> {
         let slot = self.first_free().ok_or(Error::NoFreeSlot)?;
         self.fill(slot, capability);
@@ -679,10 +679,10 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
 
     /// Put a capability in a **specific free slot**, refusing an occupied or out-of-range one.
     ///
-    /// The targeted counterpart of [`insert`](Self::insert). A supervisor uses it to place a
-    /// child's supervision rendezvous in a reserved slot rather than wherever first-free would fall,
-    /// and refusing an occupied slot keeps that reservation honest: two things must never share the
-    /// slot the owner reads when the child starts.
+    /// The targeted counterpart of [`insert`](Self::insert). An owner uses it to place a
+    /// capability in a slot fixed by agreement rather than wherever first-free would fall, and
+    /// refusing an occupied slot keeps that agreement honest: two things must never share the
+    /// slot a holder reads by number.
     ///
     /// `slot` is an index, not a key: the owner chose it, and the key handed back names it at its
     /// current generation, zero on first use. A retired slot is [`Error::NoSuchSlot`], because it
@@ -1279,12 +1279,12 @@ mod verification {
     }
 
     /// Falsification: replayable `falsifications/verification.split_never_widens_rights.patch`
-    /// **Authority never widens at the other mint site either: `split` inherits, it does not
-    /// grant.** `MemoryRegion::SPLIT` mints outside [`CapabilityTable::derive`] through
-    /// [`Capability::mint_child`], and this proves the child's rights are exactly the parent's,
-    /// which implies the subset relation. Equality is the precise claim because a split passes
-    /// `GRANT` down only when the parent holds it, so delegability comes from the root's mint, and
-    /// rights down a budget tree never increase.
+    /// **Authority never widens at the other mint site either: a split inherits, it does not
+    /// grant.** An owner that splits one object into parts mints outside
+    /// [`CapabilityTable::derive`] through [`Capability::mint_child`], and this proves the child's
+    /// rights are exactly the parent's, which implies the subset relation. Equality is the precise
+    /// claim because a split passes `GRANT` down only when the parent holds it, so delegability
+    /// comes from the root's mint, and rights down a tree of splits never increase.
     #[kani::proof]
     fn split_never_widens_rights() {
         let parent = Capability::new(7u8, Rights::from_word(kani::any()));

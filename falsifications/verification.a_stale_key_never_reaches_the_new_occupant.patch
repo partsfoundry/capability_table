@@ -22,5 +22,5 @@ diff --git a/src/lib.rs b/src/lib.rs
              self.slots[slot] = Some(capability);
 +            self.generations[slot] = 0;
              self.free[slot / WORD_BITS] &= !(1u64 << (slot % WORD_BITS));
-             // Wrapping, because the wrap cannot happen and this is on every reply-capability mint
-             // (release builds check overflow). `used` counts occupied slots
+             // Wrapping, because the wrap cannot happen and this is on every insert (release
+             // builds check overflow). `used` counts occupied slots

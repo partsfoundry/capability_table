@@ -43,7 +43,7 @@ fn the_occupied_mask_is_exactly_the_occupied_slots() {
     );
 }
 
-/// **A new process holds nothing.** The decision, as an assertion.
+/// **A new table holds nothing.** The decision, as an assertion.
 #[test]
 fn a_new_capability_table_can_name_nothing() {
     let cs: CapabilityTable<Object, 16> = CapabilityTable::new();
@@ -283,7 +283,7 @@ fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
 /// **The free-slot word at its edge, and first-free after a hole.** Sixty-four slots is the
 /// case where every bit of the `u64` is a slot, so "all free" is `u64::MAX` and "full" is zero
 /// with no bits above `N` to mistake for room. A hole punched in the middle must be the next
-/// slot `insert` takes, lowest first, because the kernel's Reply mint relies on first-free.
+/// slot `insert` takes, lowest first, because an owner may rely on first-free.
 #[test]
 fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
     let capability = Capability::new(Object::PageFrame(1), Rights::READ);
@@ -352,12 +352,12 @@ fn insert_at_or_above_respects_its_floor() {
     );
 }
 
-/// The rights bits are the system call wire format: delegation names them in a register, and
-/// `from_bits_truncate` turns the register back into authority, masking off undefined bits. The exact values
-/// are pinned because mutants (`1 << 1` as
-/// `1 >> 1`, `from_bits_truncate` using `|` instead of a mask) survived when nothing pinned them. The `ALL`
-/// union is spelled out by hand, since a right missing from `ALL` is dropped at every delegation
-/// and a check that read `ALL` to check `ALL` would pass whatever it was given.
+/// The rights bits are a wire format: a holder may pass them across a boundary as a word, and
+/// `from_bits_truncate` turns the word back into authority, masking off undefined bits. The exact
+/// values are pinned because mutants (`1 << 1` as `1 >> 1`, `from_bits_truncate` using `|`
+/// instead of a mask) survived when nothing pinned them. The `ALL` union is spelled out by hand,
+/// since a right missing from `ALL` is dropped at every delegation and a check that read `ALL` to
+/// check `ALL` would pass whatever it was given.
 #[test]
 fn rights_bits_are_the_wire_format() {
     assert_eq!(
@@ -395,10 +395,9 @@ fn rights_bits_are_the_wire_format() {
     assert_eq!(Rights::READ.union(Rights::READ), Rights::READ);
 }
 
-/// `insert_at` is how a supervisor reserves the fault slot, so what matters is that the
-/// capability lands in THAT slot, the slot comes back as the receipt, and an occupied slot
-/// refuses rather than replaces (two things must never share the slot the kernel reads at
-/// start).
+/// `insert_at` is how an owner fills a slot fixed by agreement, so what matters is that the
+/// capability lands in THAT slot, its key comes back as the receipt, and an occupied slot
+/// refuses rather than replaces (two things must never share a slot a holder reads by number).
 #[test]
 fn insert_at_fills_exactly_the_named_slot() {
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
@@ -415,7 +414,7 @@ fn insert_at_fills_exactly_the_named_slot() {
     assert_eq!(cs.capacity(), 4);
 }
 
-/// **The high-water mark is a mark, not a level**, which is the whole reason it exists: a boot
+/// **The high-water mark is a mark, not a level**, which is the whole reason it exists: a program
 /// that filled the table and then emptied it reached the wall, and a count sampled afterwards
 /// says it did not.
 ///
@@ -456,8 +455,8 @@ fn the_peak_records_what_was_reached_and_never_what_is_left() {
 }
 
 /// The global is a convenience over the per-table mark and must never read *below* it, which is
-/// the only property the kernel relies on: it prints the global and would understate the boot
-/// if this were ever false. It is a floor rather than an equality because the static is shared
+/// the only property a reader relies on: a program that prints the global would understate its
+/// own peak if this were ever false. It is a floor rather than an equality because the static is shared
 /// by every instantiation in the binary, including the other tests in this module.
 #[test]
 fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {

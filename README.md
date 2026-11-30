@@ -5,12 +5,12 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/capability_table#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.85%2B-blue.svg)](https://github.com/partsfoundry/capability_table/blob/main/Cargo.toml)
 
-A capability table for a kernel: a file descriptor table that can point at anything, where each
-entry carries the rights its holder has over the object. The table lives in the kernel's memory and
-a program sees only a key, so no program can forge a capability. A holder can only pass one
-on, and a capability passed on never carries more than its source held. The crate is `no_std`, allocates
-nothing, has no dependency and contains no `unsafe` code. The owner supplies the object type and the
-size, which is part of the type.
+A capability table: a table of handles that can point at anything, where each entry carries the
+rights its holder has over the object. The table lives where its holder cannot write, and the
+holder sees only a key, so no holder can forge a capability. A holder can only pass one on, and a
+capability passed on never carries more than its source held. The crate is `no_std`, allocates
+nothing, has no dependency and contains no `unsafe` code. The owner supplies the object type and
+the size, which is part of the type.
 
 ## What it does
 
@@ -175,7 +175,7 @@ the assertion that the patch breaks. `git checkout -- src` reverts the patch.
   seconds. The counter width and this rule are provisional.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
 - `highest_seen` is one value for the whole program, across every table of every size, which suits
-  a kernel and surprises a library. It is behind the `peak` feature, off by default, and exists only
+  a program with one table type and surprises a library. It is behind the `peak` feature, off by default, and exists only
   on targets with 32-bit atomics.
 
 ## Minimum Rust version

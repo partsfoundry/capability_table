@@ -11,9 +11,9 @@ keywords = ["capability", "rights", "no-std", "kani", "security"]
 categories = ["no-std", "embedded", "os"]
 publish = false     # held until the maintainers decide the first release
 
-# no_std for a kernel, std for host tests. A capability table is an array of slots, each holding a
+# no_std for bare-metal targets, std for host tests. A capability table is an array of slots, each holding a
 # capability: an object the owner chooses and the rights held over it. A program names a capability
-# by its slot number, so it cannot forge one, and every copy it makes holds no more rights than its
+# by its key, so it cannot forge one, and every copy it makes holds no more rights than its
 # source.
 
 [features]
