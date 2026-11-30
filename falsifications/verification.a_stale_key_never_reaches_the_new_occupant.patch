@@ -16,7 +16,7 @@ same slot: `get` hands back the new occupant.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -562,6 +562,7 @@
+@@ -570,6 +570,7 @@
          /// raises the high-water mark.
          pub(super) fn fill(&mut self, slot: usize, capability: Capability<O>) {
              self.slots[slot] = Some(capability);

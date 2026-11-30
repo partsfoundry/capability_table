@@ -16,7 +16,7 @@ the equality panics first.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -207,7 +207,7 @@
+@@ -215,7 +215,7 @@
      /// a parent. The harness `split_never_widens_rights` proves it, so a spend-only (`GRANT`-less)
      /// budget cannot split itself a `GRANT`-bearing child.
      pub fn mint_child(&self, object: O) -> Capability<O> {

@@ -11,7 +11,7 @@ Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -112,7 +112,7 @@
+@@ -120,7 +120,7 @@
      /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
      /// `from_bits` would refuse it.
      pub const fn from_bits_truncate(bits: u32) -> Rights {

@@ -42,6 +42,14 @@ use core::num::NonZeroU32;
 /// Rights only narrow: [`CapabilityTable::derive`] cannot widen them, because the type offers no
 /// operation that would.
 ///
+/// # The bit layout
+///
+/// Bits 0 to 5 are the six rights below. Bits 6 to 19 are this crate's to assign in a later
+/// release. Bits 20 to 30 are reserved: [`from_bits_truncate`](Self::from_bits_truncate) drops
+/// them today, and this crate keeps them free for rights an owner may define in a later release.
+/// Bit 31 is the marker described next. A word from an older or newer release therefore never
+/// grants a right this release does not know.
+///
 /// The word keeps its top bit set as a presence marker, so it is never zero. `Option<Rights>` and
 /// `Option<Capability<O>>` use the zero word for `None`, and an empty slot costs no space beyond the
 /// capability, whatever the object type.

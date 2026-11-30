@@ -31,6 +31,9 @@ sentence beside it.
   each removal advances. The table refuses an old key with the new `Error::StaleKey`, so a kept key
   never reaches a later occupant. `insert_at` still takes an index. The table retires a slot whose
   counter runs out. The names, the 32-bit width and the retire rule are provisional.
+- The `Rights` documentation gives each bit an owner. Bits 6 to 19 are the crate's for later
+  rights, and bits 20 to 30 stay reserved for rights an owner may define. Nothing changes in
+  behaviour.
 
 ## BUGS
 

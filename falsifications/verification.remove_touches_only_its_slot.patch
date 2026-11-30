@@ -14,7 +14,7 @@ cs.key(other)), before)`, on any table with an occupied slot other than the vict
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -729,7 +729,11 @@
+@@ -737,7 +737,11 @@
      #[doc(alias = "delete")]
      pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
          let slot = self.resolve(key)?;
