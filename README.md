@@ -15,7 +15,7 @@ size, which is part of the type.
 ## What it does
 
 - `Rights` is a set of six rights (`READ`, `WRITE`, `GRANT`, `ENUMERATE`, `BIND`, `REVOKE`) with
-  `union`, `intersect`, `allows` and `is_subset_of`, and no operation that widens.
+  `union`, `intersection`, `allows` and `is_subset`, and no operation that widens.
   `from_bits_truncate` takes any 32-bit word, such as one from an untrusted caller, and keeps only
   the defined bits.
 - `Capability<O>` is an object and its rights. `delegate` copies it with narrower rights, and only
@@ -28,7 +28,7 @@ size, which is part of the type.
   a copy of a slot with narrowed rights, for the caller to file in this table or another,
   `remove` empties a slot and hands back what it held, `remove_matching` empties every slot whose
   object matches and answers how many, and `iter`
-  walks the occupied slots in order. `used` and `capacity` count the slots in use and the slots in all.
+  walks the occupied slots in order. `len` and `capacity` count the slots in use and the slots in all.
 - With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
   has reached, with that table's capacity.
 
@@ -44,9 +44,9 @@ assert!(held.allows(Rights::READ));
 assert!(!held.allows(Rights::GRANT));
 
 // Handing it on with a mask can only ever narrow it.
-let passed_on = held.intersect(Rights::READ.union(Rights::GRANT));
+let passed_on = held.intersection(Rights::READ.union(Rights::GRANT));
 assert_eq!(passed_on, Rights::READ);
-assert!(passed_on.is_subset_of(held));
+assert!(passed_on.is_subset(held));
 ```
 
 No operation widens:
@@ -56,8 +56,8 @@ use capability_table::Rights;
 
 let read_only = Rights::READ;
 // The best you can do with ALL on the other side is get back what you already had.
-assert_eq!(read_only.intersect(Rights::ALL), read_only);
-assert!(!read_only.intersect(Rights::ALL).allows(Rights::WRITE));
+assert_eq!(read_only.intersection(Rights::ALL), read_only);
+assert!(!read_only.intersection(Rights::ALL).allows(Rights::WRITE));
 ```
 
 ## What is proven
@@ -74,8 +74,8 @@ includes every state of every table of up to three slots, and every slot index.
 - `subset_is_transitive`: if B is within A and C within B, C is within A, so a chain of
   delegations can only narrow.
 - `from_bits_truncate_cannot_forge_a_right`: for every 32-bit word, `from_bits_truncate` holds only defined rights.
-- `subset_matches_allows`: `a.is_subset_of(b)` is exactly `b.allows(a)`.
-- `the_count_is_the_slots`: `used` equals the number of occupied slots after every mutator.
+- `subset_matches_allows`: `a.is_subset(b)` is exactly `b.allows(a)`.
+- `the_count_is_the_slots`: `len` equals the number of occupied slots after every mutator.
 - `the_free_mask_is_the_empty_slots`: the free-slot words are exactly the set of empty slots, hold
   no bit at or above the size, and no slot at or above the size is ever filled, after every
   mutator.

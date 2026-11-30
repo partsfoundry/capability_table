@@ -111,7 +111,7 @@ fn derive_cannot_widen_rights() {
     assert_eq!(cs.derive(0, Rights::ALL).err(), Some(Error::CannotWiden));
 
     // And deriving filed nothing: the copy is the caller's to file.
-    assert_eq!(cs.used(), 1);
+    assert_eq!(cs.len(), 1);
 }
 
 /// A narrowed capability names the **same object**. Delegation moves authority, not identity.
@@ -224,10 +224,10 @@ fn deleting_a_capability_makes_the_object_unnameable() {
 fn rights_arithmetic() {
     assert!(Rights::ALL.allows(Rights::WRITE));
     assert!(!Rights::READ.allows(Rights::WRITE));
-    assert!(Rights::NONE.is_subset_of(Rights::READ));
-    assert!(Rights::READ.is_subset_of(Rights::ALL));
-    assert!(!Rights::ALL.is_subset_of(Rights::READ));
-    assert_eq!(Rights::ALL.intersect(Rights::READ), Rights::READ);
+    assert!(Rights::NONE.is_subset(Rights::READ));
+    assert!(Rights::READ.is_subset(Rights::ALL));
+    assert!(!Rights::ALL.is_subset(Rights::READ));
+    assert_eq!(Rights::ALL.intersection(Rights::READ), Rights::READ);
 }
 
 /// **Both halves of the packed high-water word, read exactly rather than as a floor.**
@@ -273,7 +273,7 @@ fn the_free_slot_word_fills_to_zero_and_hands_back_the_lowest_hole() {
     assert_eq!(cs.free_mask(), [(1 << 20) | (1 << 7), 0, 0, 0]);
     assert_eq!(cs.insert(capability), Ok(7), "lowest hole first");
     assert_eq!(cs.insert(capability), Ok(20));
-    assert_eq!(cs.used(), 64);
+    assert_eq!(cs.len(), 64);
 
     // A small table's bits above N stay clear, so full is still zero there too.
     let mut small: CapabilityTable<Object, 3> = CapabilityTable::new();
@@ -395,33 +395,33 @@ fn insert_at_fills_exactly_the_named_slot() {
 fn the_peak_records_what_was_reached_and_never_what_is_left() {
     let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    assert_eq!((cs.used(), cs.peak()), (0, 0));
+    assert_eq!((cs.len(), cs.peak()), (0, 0));
 
     assert_eq!(cs.insert(capability), Ok(0));
     assert_eq!(cs.insert_at(2, capability), Ok(2));
     assert_eq!(cs.insert_at_or_above(3, capability), Ok(3));
-    assert_eq!((cs.used(), cs.peak()), (3, 3));
+    assert_eq!((cs.len(), cs.peak()), (3, 3));
 
     // A refused occupant is not growth.
     assert_eq!(cs.insert_at(3, capability), Err(Error::SlotOccupied));
-    assert_eq!((cs.used(), cs.peak()), (3, 3));
+    assert_eq!((cs.len(), cs.peak()), (3, 3));
 
     // And emptying it does not lower the mark.
     cs.remove(0).expect("slot 0 is occupied");
     cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
-    assert_eq!((cs.used(), cs.peak()), (0, 3));
+    assert_eq!((cs.len(), cs.peak()), (0, 3));
 
     // Refusals leave the count alone. Both of `insert_at`'s, and `remove`'s.
     assert!(cs.insert_at(9, capability).is_err());
     assert!(cs.remove(1).is_err());
-    assert_eq!((cs.used(), cs.peak()), (0, 3));
+    assert_eq!((cs.len(), cs.peak()), (0, 3));
 
     // A full table refuses, and the mark is the capacity rather than one past it.
     let mut full: CapabilityTable<Object, 2> = CapabilityTable::new();
     assert!(full.insert(capability).is_ok());
     assert!(full.insert(capability).is_ok());
     assert_eq!(full.insert(capability).err(), Some(Error::NoFreeSlot));
-    assert_eq!((full.used(), full.peak()), (2, 2));
+    assert_eq!((full.len(), full.peak()), (2, 2));
 }
 
 /// The global is a convenience over the per-table mark and must never read *below* it, which is
@@ -614,7 +614,7 @@ fn the_free_slot_set_spans_its_words() {
     );
     // The sweep reaches every word: a third of the slots hold object 1.
     cs.remove_matching(|o| *o == Object::PageFrame(1));
-    assert_eq!(cs.used(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
+    assert_eq!(cs.len(), MAXIMUM_SLOTS - MAXIMUM_SLOTS / 3);
     assert!(cs.iter().all(|(_, c)| *c.object() != Object::PageFrame(1)));
     assert_eq!(cs.free_mask()[3] & (1 << 62), 0, "slot 254 holds object 2");
     assert_ne!(cs.free_mask()[3] & (1 << 61), 0, "slot 253 held object 1");

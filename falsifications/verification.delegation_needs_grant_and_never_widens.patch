@@ -10,13 +10,13 @@ without the `GRANT` bit and a request inside it.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -186,9 +186,6 @@
+@@ -191,9 +191,6 @@
      /// Without `GRANT` the answer is [`Error::GrantRequired`], whatever `rights` asks for. With it,
      /// asking for a right the source lacks is [`Error::CannotWiden`], not a silent clamp.
      pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {
 -        if !self.rights.allows(Rights::GRANT) {
 -            return Err(Error::GrantRequired);
 -        }
-         if !rights.is_subset_of(self.rights) {
+         if !rights.is_subset(self.rights) {
              return Err(Error::CannotWiden);
          }

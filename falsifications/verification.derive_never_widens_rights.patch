@@ -1,6 +1,6 @@
 Falsifies `capability_table::derive_never_widens_rights`.
 
-The defect: the two operands swapped inside `Rights::is_subset_of`, so the predicate
+The defect: the two operands swapped inside `Rights::is_subset`, so the predicate
 answers "does `other` fit inside `self`" while every caller reads it as the opposite.
 This is the single most plausible error in a one-line bitwise predicate.
 
@@ -10,8 +10,8 @@ Expected to fail: `assert_eq!(derived.rights().0.get() & !source_rights.0.get(),
 **This record discriminates where an earlier one did not.** Applied to an older harness,
 exactly this diff left ten of the crate's twelve harnesses green, the central theorem among
 them, because the theorem asserted
-`derived.rights().is_subset_of(source_rights)` while `derive` guards on
-`rights.is_subset_of(source.rights())`: one wrong predicate satisfied both sides. The harness
+`derived.rights().is_subset(source_rights)` while `derive` guards on
+`rights.is_subset(source.rights())`: one wrong predicate satisfied both sides. The harness
 now states the subset relation as `x & !y == 0`, which the implementation does not get
 to choose, and this diff turns it red.
 
@@ -23,10 +23,10 @@ blind spot.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -133,7 +133,7 @@
- 
-     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on.
-     pub const fn is_subset_of(self, other: Rights) -> bool {
+@@ -138,7 +138,7 @@
+     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
+     /// named as `BTreeSet::is_subset` is.
+     pub const fn is_subset(self, other: Rights) -> bool {
 -        self.bits() & !other.bits() == 0
 +        other.bits() & !self.bits() == 0
      }

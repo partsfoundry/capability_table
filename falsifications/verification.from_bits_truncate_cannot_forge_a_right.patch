@@ -5,7 +5,7 @@ The defect: the mask dropped from `Rights::from_bits_truncate`, `Rights::from_wo
 so this is the exact shape of a real hole: the caller hands the table owner a u32 and the
 owner believes all 32 bits of it.
 
-Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset_of(Rights::ALL))`, on any
+Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL))`, on any
 `raw` with a bit from 6 to 30 set (bit 31 is the marker).
 
 diff --git a/src/lib.rs b/src/lib.rs

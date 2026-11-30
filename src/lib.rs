@@ -17,9 +17,9 @@
 //! assert!(!held.allows(Rights::GRANT));
 //!
 //! // Handing it on with a mask can only ever narrow it.
-//! let passed_on = held.intersect(Rights::READ.union(Rights::GRANT));
+//! let passed_on = held.intersection(Rights::READ.union(Rights::GRANT));
 //! assert_eq!(passed_on, Rights::READ);
-//! assert!(passed_on.is_subset_of(held));
+//! assert!(passed_on.is_subset(held));
 //! ```
 //!
 //! No operation widens:
@@ -29,8 +29,8 @@
 //!
 //! let read_only = Rights::READ;
 //! // The best you can do with ALL on the other side is get back what you already had.
-//! assert_eq!(read_only.intersect(Rights::ALL), read_only);
-//! assert!(!read_only.intersect(Rights::ALL).allows(Rights::WRITE));
+//! assert_eq!(read_only.intersection(Rights::ALL), read_only);
+//! assert!(!read_only.intersection(Rights::ALL).allows(Rights::WRITE));
 //! ```
 
 #![no_std]
@@ -120,19 +120,24 @@ impl Rights {
         Rights::from_word(self.bits() | other.bits())
     }
 
-    /// Only the rights both sides hold. The one operation on the delegation path: it can only
-    /// narrow, never widen, which is the monotonicity the whole model rests on.
-    pub const fn intersect(self, other: Rights) -> Rights {
+    /// Only the rights both sides hold, named as `BTreeSet::intersection` is. The one operation on
+    /// the delegation path: it can only narrow, never widen, which is the monotonicity the whole
+    /// model rests on.
+    pub const fn intersection(self, other: Rights) -> Rights {
         Rights::from_word(self.bits() & other.bits())
     }
 
-    /// Do I hold *at least* these rights?
+    /// Do I hold *at least* these rights? This is a superset test, `needed.is_subset(self)`,
+    /// named for what a check asks rather than for the set relation.
+    #[doc(alias = "is_superset")]
+    #[doc(alias = "contains")]
     pub const fn allows(self, needed: Rights) -> bool {
         self.bits() & needed.bits() == needed.bits()
     }
 
-    /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on.
-    pub const fn is_subset_of(self, other: Rights) -> bool {
+    /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
+    /// named as `BTreeSet::is_subset` is.
+    pub const fn is_subset(self, other: Rights) -> bool {
         self.bits() & !other.bits() == 0
     }
 }
@@ -189,7 +194,7 @@ impl<O: Copy> Capability<O> {
         if !self.rights.allows(Rights::GRANT) {
             return Err(Error::GrantRequired);
         }
-        if !rights.is_subset_of(self.rights) {
+        if !rights.is_subset(self.rights) {
             return Err(Error::CannotWiden);
         }
         Ok(Capability::new(self.object, rights))
@@ -456,8 +461,8 @@ mod storage {
             Some(capability)
         }
 
-        /// How many slots are occupied right now.
-        pub fn used(&self) -> usize {
+        /// How many slots are occupied right now, as `len` counts the elements of a std collection.
+        pub fn len(&self) -> usize {
             self.used as usize
         }
 
@@ -489,7 +494,7 @@ fn set_bits(mut word: u64) -> impl Iterator<Item = usize> {
 impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// How many slots the table has, occupied or not: chosen when it was made, by
     /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
-    /// [`used`](Self::used) counts the occupied ones.
+    /// [`used`](Self::len) counts the occupied ones.
     pub const fn capacity(&self) -> usize {
         self.size()
     }
@@ -667,7 +672,7 @@ mod verification {
     #[kani::proof]
     fn subset_is_reflexive() {
         let a = Rights::from_word(kani::any());
-        assert!(a.is_subset_of(a));
+        assert!(a.is_subset(a));
     }
 
     /// Falsification: replayable `falsifications/verification.subset_is_transitive.patch`
@@ -681,9 +686,9 @@ mod verification {
             Rights::from_word(kani::any()),
             Rights::from_word(kani::any()),
         );
-        kani::assume(a.is_subset_of(b));
-        kani::assume(b.is_subset_of(c));
-        assert!(a.is_subset_of(c));
+        kani::assume(a.is_subset(b));
+        kani::assume(b.is_subset(c));
+        assert!(a.is_subset(c));
     }
 
     /// Falsification: replayable
@@ -693,7 +698,7 @@ mod verification {
     #[kani::proof]
     fn from_bits_truncate_cannot_forge_a_right() {
         let raw: u32 = kani::any();
-        assert!(Rights::from_bits_truncate(raw).is_subset_of(Rights::ALL));
+        assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL));
     }
 
     /// Falsification: replayable `falsifications/verification.subset_matches_allows.patch`
@@ -705,7 +710,7 @@ mod verification {
             Rights::from_word(kani::any()),
             Rights::from_word(kani::any()),
         );
-        assert_eq!(a.is_subset_of(b), b.allows(a));
+        assert_eq!(a.is_subset(b), b.allows(a));
     }
 
     /// The storage of every table a harness builds: 67 slots, so a table may cross from the first
@@ -775,7 +780,7 @@ mod verification {
             .map(|word| cs.occupied_word(word).count_ones())
             .sum();
         let occupied_bit = cs.occupied_word(position / 64) & (1 << (position % 64)) != 0;
-        cs.used() == occupied_bits as usize && occupied_bit == cs.slot(position).is_some()
+        cs.len() == occupied_bits as usize && occupied_bit == cs.slot(position).is_some()
     }
 
     /// Falsification: replayable `falsifications/verification.the_count_is_the_slots.patch`
@@ -837,7 +842,7 @@ mod verification {
         );
 
         // And the mark never fell while all that was happening, which is what makes it a mark.
-        assert!(cs.peak() >= cs.used());
+        assert!(cs.peak() >= cs.len());
     }
 
     /// Falsification: replayable `falsifications/verification.the_free_mask_is_the_empty_slots.patch`
@@ -989,8 +994,8 @@ mod verification {
             .unwrap();
 
         if let Ok(derived) = cs.derive(0, requested) {
-            // In raw bits, not through `is_subset_of`: `derive` guards on that predicate, so a
-            // claim phrased through it would hold for any consistently wrong `is_subset_of`.
+            // In raw bits, not through `is_subset`: `derive` guards on that predicate, so a
+            // claim phrased through it would hold for any consistently wrong `is_subset`.
             assert_eq!(
                 derived.rights().0.get() & !source_rights.0.get(),
                 0,
@@ -1062,7 +1067,7 @@ mod verification {
             "an inheriting mint changed the child's rights",
         );
         // The weaker relation the capability model is phrased in, which the above implies.
-        assert!(child.rights().is_subset_of(parent.rights()));
+        assert!(child.rights().is_subset(parent.rights()));
         assert_eq!(*child.object(), child_object);
     }
 }

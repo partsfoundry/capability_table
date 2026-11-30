@@ -17,7 +17,7 @@ assertion before it passes, because `insert_at` goes through `fill`, which is un
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -451,7 +451,6 @@
+@@ -456,7 +456,6 @@
          /// what a boot holds, not what it reached.
          pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
              let capability = self.slots.get_mut(slot)?.take()?;

@@ -19,10 +19,14 @@ sentence beside it.
 - `Capability` keeps its fields private. `Capability::new` builds one, and `object` and `rights`
   read it.
 - `Error` is `#[non_exhaustive]`, so a later release can add a reason without breaking a `match`.
-- `Rights::from_bits` is now `from_bits_truncate`, the name `bitflags` gives a constructor that drops
-  unknown bits. The behaviour is the same.
+- `Rights::from_bits` is now `from_bits_truncate`, the name `bitflags` gives a constructor that
+  drops unknown bits. The behaviour is the same.
 - `delete` is now `remove` and hands back the capability it took, as `Vec::remove` does.
   `delete_matching` is now `remove_matching` and answers how many slots it emptied.
+- `capacity` is the only name for a table's slot count. `size` is gone, and `with_size` is now
+  `with_capacity`.
+- Names follow std: `used` is now `len`, `intersect` is now `intersection`, and `is_subset_of` is
+  now `is_subset`. `allows` stays, and the documentation finds it under `is_superset` and `contains`.
 
 ## BUGS
 
