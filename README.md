@@ -15,8 +15,9 @@ size, which is part of the type.
 ## What it does
 
 - `Rights` is a set of six rights (`READ`, `WRITE`, `GRANT`, `ENUMERATE`, `BIND`, `REVOKE`) with
-  `union`, `intersect`, `allows` and `is_subset_of`, and no operation that widens. `from_bits`
-  takes any 32-bit word, such as a system call register, and keeps only the defined bits.
+  `union`, `intersect`, `allows` and `is_subset_of`, and no operation that widens.
+  `from_bits_truncate` takes any 32-bit word, such as one from an untrusted caller, and keeps only
+  the defined bits.
 - `Capability<O>` is an object and its rights. `delegate` copies it with narrower rights, and only
   when it holds `GRANT`. `mint_child` gives a new object the parent's rights exactly.
 - `CapabilityTable<O, N>` has storage for `N` capabilities (at most `MAXIMUM_SLOTS`, 256) and a
@@ -71,7 +72,7 @@ includes every state of every table of up to three slots, and every slot index.
 - `subset_is_reflexive`: every set of rights is a subset of itself.
 - `subset_is_transitive`: if B is within A and C within B, C is within A, so a chain of
   delegations can only narrow.
-- `from_bits_cannot_forge_a_right`: for every 32-bit word, `from_bits` holds only defined rights.
+- `from_bits_truncate_cannot_forge_a_right`: for every 32-bit word, `from_bits_truncate` holds only defined rights.
 - `subset_matches_allows`: `a.is_subset_of(b)` is exactly `b.allows(a)`.
 - `the_count_is_the_slots`: `used` equals the number of occupied slots after every mutator.
 - `the_free_mask_is_the_empty_slots`: the free-slot words are exactly the set of empty slots, hold

@@ -80,9 +80,9 @@ impl Rights {
     /// others lent from it, or the other way round. An owner decides which objects consult it.
     pub const REVOKE: Rights = Rights::from_word(1 << 5);
 
-    /// **Every defined bit.** [`from_bits`](Self::from_bits) masks against this, so a right that is
-    /// missing here is silently dropped at every delegation: adding a constant above without
-    /// widening this mask produces a right that cannot survive being passed on.
+    /// **Every defined bit.** [`from_bits_truncate`](Self::from_bits_truncate) masks against this,
+    /// so a right that is missing here is silently dropped at every delegation: adding a constant
+    /// above without widening this mask produces a right that cannot survive being passed on.
     pub const ALL: Rights = Rights::READ
         .union(Rights::WRITE)
         .union(Rights::GRANT)
@@ -90,14 +90,15 @@ impl Rights {
         .union(Rights::BIND)
         .union(Rights::REVOKE);
 
-    /// The raw bit pattern, for carrying rights across a boundary as an integer (a system call
-    /// register). [`from_bits`](Self::from_bits) is the inverse.
+    /// The raw bit pattern, for carrying rights across a boundary as an integer.
+    /// [`from_bits_truncate`](Self::from_bits_truncate) is the inverse.
     pub const fn bits(self) -> u32 {
         self.0.get() & !PRESENT
     }
 
     /// Rights from a word as it stands, every bit but the marker kept: the one constructor, which
-    /// sets the marker. [`from_bits`](Self::from_bits) is the public door, and it masks first.
+    /// sets the marker. [`from_bits_truncate`](Self::from_bits_truncate) is the public door, and it
+    /// masks first.
     const fn from_word(bits: u32) -> Rights {
         match NonZeroU32::new(bits | PRESENT) {
             Some(word) => Rights(word),
@@ -106,9 +107,11 @@ impl Rights {
     }
 
     /// Rebuild rights from a raw bit pattern, keeping only defined bits: the inverse of
-    /// [`bits`](Self::bits), for rights that crossed a boundary in a system call register. Undefined
-    /// bits are dropped, so a caller cannot conjure a right that does not exist.
-    pub const fn from_bits(bits: u32) -> Rights {
+    /// [`bits`](Self::bits), for rights that crossed a boundary as an integer. Undefined bits are
+    /// dropped, so a caller cannot conjure a right that does not exist. The name follows the
+    /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
+    /// `from_bits` would refuse it.
+    pub const fn from_bits_truncate(bits: u32) -> Rights {
         Rights::from_word(bits & Rights::ALL.bits())
     }
 
@@ -654,13 +657,14 @@ mod verification {
         assert!(a.is_subset_of(c));
     }
 
-    /// Falsification: replayable `falsifications/verification.from_bits_cannot_forge_a_right.patch`
-    /// **Userspace cannot forge a right.** `from_bits` takes an attacker-controlled system call register
-    /// (any u32) and the result holds only defined rights, for every possible input.
+    /// Falsification: replayable
+    /// `falsifications/verification.from_bits_truncate_cannot_forge_a_right.patch`
+    /// **An untrusted caller cannot forge a right.** `from_bits_truncate` takes a word the caller
+    /// chose (any u32) and the result holds only defined rights, for every possible input.
     #[kani::proof]
-    fn from_bits_cannot_forge_a_right() {
+    fn from_bits_truncate_cannot_forge_a_right() {
         let raw: u32 = kani::any();
-        assert!(Rights::from_bits(raw).is_subset_of(Rights::ALL));
+        assert!(Rights::from_bits_truncate(raw).is_subset_of(Rights::ALL));
     }
 
     /// Falsification: replayable `falsifications/verification.subset_matches_allows.patch`

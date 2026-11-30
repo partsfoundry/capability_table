@@ -322,9 +322,9 @@ fn insert_at_or_above_respects_its_floor() {
 }
 
 /// The rights bits are the system call wire format: delegation names them in a register, and
-/// `from_bits` turns the register back into authority, masking off undefined bits. The exact values
+/// `from_bits_truncate` turns the register back into authority, masking off undefined bits. The exact values
 /// are pinned because mutants (`1 << 1` as
-/// `1 >> 1`, `from_bits` using `|` instead of a mask) survived when nothing pinned them. The `ALL`
+/// `1 >> 1`, `from_bits_truncate` using `|` instead of a mask) survived when nothing pinned them. The `ALL`
 /// union is spelled out by hand, since a right missing from `ALL` is dropped at every delegation
 /// and a check that read `ALL` to check `ALL` would pass whatever it was given.
 #[test]
@@ -351,9 +351,15 @@ fn rights_bits_are_the_wire_format() {
             | Rights::REVOKE.bits()
     );
     // Undefined bits are dropped, never reinterpreted.
-    assert_eq!(Rights::from_bits(!Rights::ALL.bits()), Rights::NONE);
+    assert_eq!(
+        Rights::from_bits_truncate(!Rights::ALL.bits()),
+        Rights::NONE
+    );
     // Defined bits come back as exactly the rights they name.
-    assert_eq!(Rights::from_bits(0b101), Rights::READ.union(Rights::GRANT));
+    assert_eq!(
+        Rights::from_bits_truncate(0b101),
+        Rights::READ.union(Rights::GRANT)
+    );
     // Union is a union, not a toggle: adding a right twice cannot remove it.
     assert_eq!(Rights::READ.union(Rights::READ), Rights::READ);
 }
@@ -502,12 +508,12 @@ fn an_empty_slot_is_no_larger_than_a_capability() {
     assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1064);
 }
 
-/// The marker bit is no right: `from_bits` drops bit 31 with every other undefined bit, and
+/// The marker bit is no right: `from_bits_truncate` drops bit 31 with every other undefined bit, and
 /// `Debug` shows the rights alone.
 #[test]
 fn the_marker_bit_is_no_right() {
-    assert_eq!(Rights::from_bits(u32::MAX), Rights::ALL);
-    assert_eq!(Rights::from_bits(1 << 31), Rights::NONE);
+    assert_eq!(Rights::from_bits_truncate(u32::MAX), Rights::ALL);
+    assert_eq!(Rights::from_bits_truncate(1 << 31), Rights::NONE);
     assert_eq!(Rights::NONE.bits(), 0);
     assert_eq!(Rights::ALL.bits(), 0b11_1111);
     extern crate std;

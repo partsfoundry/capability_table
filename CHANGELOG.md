@@ -9,7 +9,7 @@ sentence beside it.
 - A table's size is chosen at creation (`with_size`) and never changes; `capacity` answers it.
 - The free-slot set is four words, and `MAXIMUM_SLOTS` is 256: 39 slots is the largest table
   measured in use, and the bound gives it six times the room.
-- A sixth right, `REVOKE`, bit 5. `Rights::ALL` includes it, and `from_bits` keeps it.
+- A sixth right, `REVOKE`, bit 5. `Rights::ALL` includes it, and `from_bits_truncate` keeps it.
 - `derive` takes a source slot and rights and returns the narrowed copy, for the caller to file in
   whichever table receives it: a delegation usually lands in another table, which the old
   slot-to-slot `derive` could not reach.
@@ -18,6 +18,8 @@ sentence beside it.
 - `Capability` keeps its fields private. `Capability::new` builds one, and `object` and `rights`
   read it.
 - `Error` is `#[non_exhaustive]`, so a later release can add a reason without breaking a `match`.
+- `Rights::from_bits` is now `from_bits_truncate`, the name `bitflags` gives a constructor that drops
+  unknown bits. The behaviour is the same.
 
 ## BUGS
 
