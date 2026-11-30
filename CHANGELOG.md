@@ -27,10 +27,13 @@ sentence beside it.
   `with_capacity`.
 - Names follow std: `used` is now `len`, `intersect` is now `intersection`, and `is_subset_of` is
   now `is_subset`. `allows` stays, and the documentation finds it under `is_superset` and `contains`.
-- A `Key` names a slot, in place of a bare number. A key holds the slot's index and a counter that
-  each removal advances. The table refuses an old key with the new `Error::StaleKey`, so a kept key
-  never reaches a later occupant. `insert_at` still takes an index. The table retires a slot whose
-  counter runs out. The names, the 32-bit width and the retire rule are provisional.
+- A `Key` names a slot, in place of a bare number. A key holds the slot's index in its low 16 bits
+  and a counter in its high 48 bits, and each removal advances the counter. The table refuses an
+  old key with the new `Error::StaleKey`, so a kept key never reaches a later occupant. `insert_at`
+  still takes an index. The table retires a slot whose counter passes 2^48 - 1. `MAXIMUM_SLOTS` is
+  256, so 16 index bits are ample. A slot reused once every microsecond retires after about nine
+  years, where a 32-bit counter retired it after about 72 minutes. The names, the widths and the
+  retire rule are provisional.
 - The `Rights` documentation gives each bit an owner. Bits 6 to 19 are the crate's for later
   rights, and bits 20 to 30 stay reserved for rights an owner may define. Nothing changes in
   behavior.

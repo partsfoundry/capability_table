@@ -20,7 +20,7 @@ the size, which is part of the type.
   the defined bits.
 - `Capability<O>` is an object and its rights. `delegate` copies it with narrower rights, and only
   when it holds `GRANT`. `mint_child` gives a new object the parent's rights exactly.
-- `Key` names one slot at one generation: the slot's index in the low 32 bits, and in the high 32
+- `Key` names one slot at one generation: the slot's index in the low 16 bits, and in the high 48
   bits a counter that every removal from the slot advances. The table answers `StaleKey` to a
   key kept past its capability's removal, even after the slot holds something new. `Key::from_bits` and
   `Key::bits` carry a key across a boundary as a 64-bit word. The name `Key` is provisional.
@@ -168,11 +168,11 @@ the assertion that the patch breaks. `git checkout -- src` reverts the patch.
   `N` at compile time. The bound may grow and never shrinks. Every table carries all four free-slot
   words, 32 bytes, whatever its size.
 - The storage is `N` slots whatever the size, so a table created smaller than `N` still occupies all
-  `N`. Each slot also carries a 4-byte generation counter, so a table of 256 slots of 8-byte
-  objects takes 5,192 bytes.
-- The table retires a slot whose counter has run through all 2^32 values: no door fills it again,
-  and `capacity` still counts it. A slot reused once every 8 nanoseconds retires after about 34
-  seconds. The counter width and this rule are provisional.
+  `N`. Each slot also carries an 8-byte generation counter, so a table of 256 slots of 8-byte
+  objects takes 6,216 bytes.
+- The table retires a slot whose counter has passed its last value, 2^48 - 1: no door fills it again,
+  and `capacity` still counts it. A slot reused once every microsecond retires after about nine
+  years. The counter width and this rule are provisional.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
 - `highest_seen` is one value for the whole program, across every table of every size, which suits
   a program with one table type and surprises a library. It is behind the `peak` feature, off by default, and exists only
