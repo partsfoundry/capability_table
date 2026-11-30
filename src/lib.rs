@@ -230,6 +230,10 @@ pub enum Error {
     /// **The slot asked for is already occupied.** Distinct from [`NoFreeSlot`](Self::NoFreeSlot),
     /// which says the whole table is full.
     SlotOccupied,
+    /// **The key names a slot that has been emptied since the key was made.** The slot may be
+    /// empty or hold something else now; either way the key no longer reaches it. Distinct from
+    /// [`NoSuchSlot`](Self::NoSuchSlot), which says the key never named anything here.
+    StaleKey,
 }
 
 impl core::fmt::Display for Error {
@@ -240,11 +244,84 @@ impl core::fmt::Display for Error {
             Error::GrantRequired => "the capability may not be passed on",
             Error::NoFreeSlot => "the table is full",
             Error::SlotOccupied => "the slot is already occupied",
+            Error::StaleKey => "the key names a slot that has been emptied since",
         })
     }
 }
 
 impl core::error::Error for Error {}
+
+/// **The name of one slot of a [`CapabilityTable`], at one generation.** Every door that takes
+/// a slot takes a key, and every door that fills a slot hands one back.
+///
+/// The low 32 bits are the slot's index and the high 32 bits are the slot's generation counter
+/// when the key was made. Each removal advances the counter, so a key outlives its capability
+/// only as a refusal: the table answers [`Error::StaleKey`] to it, even after the slot is filled
+/// again. A slot named by [`CapabilityTable::insert_at`] for the first time has generation zero,
+/// so a fixed slot's first key is the index itself.
+///
+/// The name `Key` is provisional.
+///
+/// ```
+/// use capability_table::{Capability, CapabilityTable, Error, Key, Rights};
+///
+/// let mut table: CapabilityTable<u32, 8> = CapabilityTable::new();
+/// let first = table.insert_at(3, Capability::new(7, Rights::READ))?;
+/// assert_eq!(first, Key::from_bits(3));
+///
+/// table.remove(first)?;
+/// let second = table.insert_at(3, Capability::new(8, Rights::ALL))?;
+/// assert_ne!(first, second);
+/// assert_eq!(table.get(first), Err(Error::StaleKey));
+/// assert_eq!(*table.get(second)?.object(), 8);
+/// # Ok::<(), Error>(())
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Key(u64);
+
+/// The bits of a [`Key`] that hold the slot index; the generation sits above them.
+const INDEX_BITS: u32 = 32;
+
+impl Key {
+    /// The key of slot `index` at `generation`.
+    const fn new(index: usize, generation: u32) -> Key {
+        Key(((generation as u64) << INDEX_BITS) | index as u64)
+    }
+
+    /// **A key from its raw word**, for a key that crossed a boundary as an integer. Every word is
+    /// a key: the table, not this constructor, decides whether it names anything. The inverse of
+    /// [`bits`](Self::bits).
+    pub const fn from_bits(bits: u64) -> Key {
+        Key(bits)
+    }
+
+    /// The raw word, for carrying a key across a boundary as an integer.
+    pub const fn bits(self) -> u64 {
+        self.0
+    }
+
+    /// The slot this key names.
+    const fn index(self) -> usize {
+        // The index is the low 32 bits, which fit every `usize` this crate builds for.
+        (self.0 & (u32::MAX as u64)) as usize
+    }
+
+    /// The generation this key was made at.
+    const fn generation(self) -> u32 {
+        (self.0 >> INDEX_BITS) as u32
+    }
+}
+
+impl core::fmt::Debug for Key {
+    /// The two halves: `Key { index: 3, generation: 1 }`.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("Key")
+            .field("index", &self.index())
+            .field("generation", &self.generation())
+            .finish()
+    }
+}
 
 /// **The most slots a [`CapabilityTable`] may have**, whatever its storage.
 ///
@@ -280,7 +357,7 @@ pub use storage::CapabilityTable;
 mod storage {
     #[cfg(all(target_has_atomic = "32", feature = "peak"))]
     use super::note_peak;
-    use super::{Capability, FREE_WORDS, MAXIMUM_SLOTS, WORD_BITS};
+    use super::{Capability, Error, FREE_WORDS, Key, MAXIMUM_SLOTS, WORD_BITS};
 
     /// A thread's capability table: a flat array, an fd table with a type tag on each entry,
     /// rather than seL4's tree of `CNode` objects.
@@ -295,6 +372,13 @@ mod storage {
         /// slot is one `trailing_zeros` in the first word that is not zero. Bits at and above the
         /// size stay clear, so a full table is all zero words.
         free: [u64; FREE_WORDS],
+        /// **Each slot's generation counter**, advanced by every removal, so a key made before the
+        /// removal no longer matches. Starts at zero.
+        generations: [u32; N],
+        /// **Bit set means the slot is retired**: its counter has run through every value, so it
+        /// is never filled again and no key can come back round to match. Neither free nor
+        /// occupied, and only ever set below the size.
+        retired: [u64; FREE_WORDS],
         /// How many slots the table has: every slot below it may be filled, and none at or above.
         /// Set when the table is made, and never changed after.
         size_slots: u16,
@@ -371,6 +455,8 @@ mod storage {
             Some(CapabilityTable {
                 slots: [const { None }; N],
                 free,
+                generations: [0; N],
+                retired: [0; FREE_WORDS],
                 // At most `N`, which the assertion bounds by `MAXIMUM_SLOTS`, which fits a `u16`.
                 size_slots: capacity as u16,
                 used: 0,
@@ -418,17 +504,56 @@ mod storage {
             self.free
         }
 
-        /// The occupied slots of word `word`, as a mask: `free`'s complement, restricted to the
-        /// slots below the size (inverting `free` alone would set the bits above it).
+        /// The occupied slots of word `word`, as a mask: the slots neither free nor retired,
+        /// restricted to the slots below the size (inverting `free` alone would set the bits above
+        /// it).
         /// [`remove_matching`](super::CapabilityTable::remove_matching) walks these so a sweep
         /// costs a table's occupancy, not its capacity.
         pub(super) fn occupied_word(&self, word: usize) -> u64 {
-            !self.free[word] & all_free_word(self.size_slots as usize, word)
+            !(self.free[word] | self.retired[word]) & all_free_word(self.size_slots as usize, word)
         }
 
         /// Whether every slot is empty: one compare, because the count already knows.
         pub(super) fn all_free(&self) -> bool {
             self.used == 0
+        }
+
+        /// The key that names slot `slot`, below the size, at its current generation.
+        pub(super) fn key(&self, slot: usize) -> Key {
+            Key::new(slot, self.generations[slot])
+        }
+
+        /// **The slot `key` names, or why it names none.** An index at or above the size is
+        /// [`Error::NoSuchSlot`]; a generation other than the slot's is [`Error::StaleKey`]. The
+        /// slot itself may still be empty, which the caller reads from [`slot`](Self::slot).
+        pub(super) fn resolve(&self, key: Key) -> Result<usize, Error> {
+            let slot = key.index();
+            if slot >= self.size() {
+                return Err(Error::NoSuchSlot);
+            }
+            if self.generations[slot] != key.generation() {
+                return Err(Error::StaleKey);
+            }
+            Ok(slot)
+        }
+
+        /// Whether `slot`, below the size, is retired and so may never be filled again.
+        pub(super) fn is_retired(&self, slot: usize) -> bool {
+            self.retired[slot / WORD_BITS] & (1u64 << (slot % WORD_BITS)) != 0
+        }
+
+        /// The retired-slot set itself, for the proofs and the tests.
+        #[cfg_attr(not(any(test, kani)), allow(dead_code))]
+        pub(super) fn retired_mask(&self) -> [u64; FREE_WORDS] {
+            self.retired
+        }
+
+        /// Set the counter of the empty `slot`, for the proofs and the tests: a state that real
+        /// use reaches only after `generation` removals of that slot.
+        #[cfg(any(test, kani))]
+        pub(super) fn set_generation(&mut self, slot: usize, generation: u32) {
+            assert!(self.slot(slot).is_none() && !self.is_retired(slot));
+            self.generations[slot] = generation;
         }
 
         /// **Door one: put `capability` in the empty `slot`**, which is below the size. Every
@@ -451,12 +576,21 @@ mod storage {
         }
 
         /// **Door two: take whatever is in `slot`**, leaving it empty. `None` if `slot` is out of
-        /// range or already empty, and then nothing changes. Sets the slot's free bit and counts
-        /// the loss. `peak` is untouched: a mark that fell when the table drained would report
-        /// what a boot holds, not what it reached.
+        /// range or already empty, and then nothing changes. Advances the slot's generation, so
+        /// every key made before stops matching, sets the slot's free bit and counts the loss.
+        /// When the counter wraps back to zero the slot is retired instead of freed: a key from its
+        /// first generation would otherwise match again. `peak` is untouched: a mark that fell when
+        /// the table drained would report what a program holds, not what it reached.
         pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
             let capability = self.slots.get_mut(slot)?.take()?;
-            self.free[slot / WORD_BITS] |= 1u64 << (slot % WORD_BITS);
+            let generation = self.generations[slot].wrapping_add(1);
+            self.generations[slot] = generation;
+            let bit = 1u64 << (slot % WORD_BITS);
+            if generation == 0 {
+                self.retired[slot / WORD_BITS] |= bit;
+            } else {
+                self.free[slot / WORD_BITS] |= bit;
+            }
             self.used -= 1;
             Some(capability)
         }
@@ -494,7 +628,7 @@ fn set_bits(mut word: u64) -> impl Iterator<Item = usize> {
 impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// How many slots the table has, occupied or not: chosen when it was made, by
     /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
-    /// [`used`](Self::len) counts the occupied ones.
+    /// [`len`](Self::len) counts the occupied ones.
     pub const fn capacity(&self) -> usize {
         self.size()
     }
@@ -504,21 +638,21 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         self.all_free()
     }
 
-    /// Look up a slot. **The entire security mechanism, and it is a bounds check.**
-    pub fn get(&self, slot: u64) -> Result<Capability<O>, Error> {
-        // A slot that does not fit `usize` names nothing, on any target: truncating it would let
-        // `2^32 + k` name slot `k` where `usize` is 32 bits.
-        let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;
+    /// Look up a key. **The entire security mechanism, and it is a bounds check and a compare**:
+    /// an index past the size or an empty slot is [`Error::NoSuchSlot`], and a key whose
+    /// generation is not the slot's is [`Error::StaleKey`].
+    pub fn get(&self, key: Key) -> Result<Capability<O>, Error> {
+        let slot = self.resolve(key)?;
         self.slot(slot).ok_or(Error::NoSuchSlot)
     }
 
     /// Put a capability in the first free slot. Used at spawn, to hand a process its world, and
     /// on every `CALL` for the one-shot Reply, which is why it is one `trailing_zeros` per word
     /// and not a scan of the slots (see the free-slot set's own doc).
-    pub fn insert(&mut self, capability: Capability<O>) -> Result<u64, Error> {
+    pub fn insert(&mut self, capability: Capability<O>) -> Result<Key, Error> {
         let slot = self.first_free().ok_or(Error::NoFreeSlot)?;
         self.fill(slot, capability);
-        Ok(slot as u64)
+        Ok(self.key(slot))
     }
 
     /// Put a capability in the **first free slot at or above `floor`**. [`insert`](Self::insert) is
@@ -528,11 +662,11 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
         &mut self,
         floor: u64,
         capability: Capability<O>,
-    ) -> Result<u64, Error> {
+    ) -> Result<Key, Error> {
         let floor = usize::try_from(floor).unwrap_or(usize::MAX);
         let slot = self.first_free_from(floor).ok_or(Error::NoFreeSlot)?;
         self.fill(slot, capability);
-        Ok(slot as u64)
+        Ok(self.key(slot))
     }
 
     /// Put a capability in a **specific free slot**, refusing an occupied or out-of-range one.
@@ -541,22 +675,30 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// child's supervision rendezvous in a reserved slot rather than wherever first-free would fall,
     /// and refusing an occupied slot keeps that reservation honest: two things must never share the
     /// slot the owner reads when the child starts.
-    pub fn insert_at(&mut self, slot: u64, capability: Capability<O>) -> Result<u64, Error> {
+    ///
+    /// `slot` is an index, not a key: the owner chose it, and the key handed back names it at its
+    /// current generation, zero on first use. A retired slot is [`Error::NoSuchSlot`], because it
+    /// will never hold anything again.
+    pub fn insert_at(&mut self, slot: u64, capability: Capability<O>) -> Result<Key, Error> {
         if slot >= self.size() as u64 {
             return Err(Error::NoSuchSlot);
         }
-        if self.slot(slot as usize).is_some() {
+        let slot = slot as usize;
+        if self.slot(slot).is_some() {
             return Err(Error::SlotOccupied);
         }
-        self.fill(slot as usize, capability);
-        Ok(slot)
+        if self.is_retired(slot) {
+            return Err(Error::NoSuchSlot);
+        }
+        self.fill(slot, capability);
+        Ok(self.key(slot))
     }
 
-    /// **A copy of the capability in slot `from`, with rights that are no greater**, for the
+    /// **A copy of the capability `from` names, with rights that are no greater**, for the
     /// caller to file.
     ///
     /// The way authority is passed on, by [`Capability::delegate`]: an empty slot is
-    /// [`Error::NoSuchSlot`], the source must hold [`Rights::GRANT`] ([`Error::GrantRequired`]),
+    /// [`Error::NoSuchSlot`], a stale key is [`Error::StaleKey`], the source must hold [`Rights::GRANT`] ([`Error::GrantRequired`]),
     /// and asking for rights it does not hold is [`Error::CannotWiden`], not a silent clamp: a
     /// loader that quietly grants less than was asked for is a loader nobody can reason about.
     ///
@@ -564,7 +706,7 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// table, or a message waiting for its receiver. An owner that must read the source and file
     /// the copy with nothing between them calls this under the hold that files it, then
     /// [`insert`](Self::insert) or [`insert_at`](Self::insert_at) on the table that receives it.
-    pub fn derive(&self, from: u64, rights: Rights) -> Result<Capability<O>, Error> {
+    pub fn derive(&self, from: Key, rights: Rights) -> Result<Capability<O>, Error> {
         self.get(from)?.delegate(rights)
     }
 
@@ -576,25 +718,29 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// use capability_table::{Capability, CapabilityTable, Error, Rights};
     ///
     /// let mut table: CapabilityTable<u32, 8> = CapabilityTable::new();
-    /// let slot = table.insert(Capability::new(7, Rights::READ))?;
-    /// assert_eq!(table.remove(slot)?, Capability::new(7, Rights::READ));
-    /// assert_eq!(table.remove(slot), Err(Error::NoSuchSlot));
+    /// let key = table.insert(Capability::new(7, Rights::READ))?;
+    /// assert_eq!(table.remove(key)?, Capability::new(7, Rights::READ));
+    /// assert_eq!(table.remove(key), Err(Error::StaleKey));
     /// # Ok::<(), Error>(())
     /// ```
+    ///
+    /// The removal advances the slot's generation, so `key` and every copy of it are refused from
+    /// now on with [`Error::StaleKey`], even once the slot holds something else.
     #[doc(alias = "delete")]
-    pub fn remove(&mut self, slot: u64) -> Result<Capability<O>, Error> {
-        let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;
+    pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
+        let slot = self.resolve(key)?;
         self.empty(slot).ok_or(Error::NoSuchSlot)
     }
 
-    /// **The occupied slots, lowest first, as `(slot, capability)`**: a read-only walk that costs a
+    /// **The occupied slots, lowest first, as `(key, capability)`**: a read-only walk that costs a
     /// table's occupancy and not its capacity, because it follows the occupied masks as
     /// [`remove_matching`](Self::remove_matching) does.
-    pub fn iter(&self) -> impl Iterator<Item = (u64, Capability<O>)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = (Key, Capability<O>)> + '_ {
         (0..Self::WORDS).flat_map(move |word| {
             set_bits(self.occupied_word(word)).filter_map(move |bit| {
                 let slot = word * u64::BITS as usize + bit;
-                self.slot(slot).map(|capability| (slot as u64, capability))
+                self.slot(slot)
+                    .map(|capability| (self.key(slot), capability))
             })
         })
     }
@@ -726,8 +872,9 @@ mod verification {
     const WINDOW_AT_THE_WORD_BOUNDARY: usize = 62;
 
     /// A table of `size` slots in an arbitrary state of its window: the window starts at slot 0 or
-    /// at slot 62, every slot in it below `size` is independently empty or holds a capability with
-    /// symbolic object and rights, and every other slot is empty. With the window at 0 and `size`
+    /// at slot 62, every slot in it below `size` has a symbolic generation and is independently
+    /// empty, holds a capability with symbolic object and rights, or (at the last generation) is
+    /// retired, and every other slot is empty at generation zero. With the window at 0 and `size`
     /// at most three, that is every state of every table of up to three slots, the old proofs'
     /// whole domain; with it at 62, the same freedom where one free-slot word ends and the next
     /// begins, so a floor at 62 or 63 searches across the boundary. `size` is the caller's, and
@@ -739,15 +886,30 @@ mod verification {
             .expect("each harness assumes a size the storage holds");
         for offset in 0..WINDOW {
             let slot = start + offset;
-            if slot < size && kani::any() {
-                cs.insert_at(
-                    slot as u64,
-                    Capability::new(kani::any(), Rights::from_word(kani::any())),
-                )
-                .unwrap();
+            if slot >= size {
+                continue;
+            }
+            let generation: u32 = kani::any();
+            cs.set_generation(slot, generation);
+            let state: u8 = kani::any();
+            if state == 1 || (state == 2 && generation == u32::MAX) {
+                let key = cs
+                    .insert_at(
+                        slot as u64,
+                        Capability::new(kani::any(), Rights::from_word(kani::any())),
+                    )
+                    .unwrap();
+                if state == 2 {
+                    cs.remove(key).unwrap();
+                }
             }
         }
         cs
+    }
+
+    /// An arbitrary key: any index, in range or not, at any generation.
+    fn any_key() -> Key {
+        Key::from_bits(kani::any())
     }
 
     /// An arbitrary bit position of the free-slot set: a slot of the storage, or a bit past it.
@@ -765,11 +927,15 @@ mod verification {
     }
 
     /// Whether the free-slot set agrees with the array at `position`: its bit is set exactly when
-    /// the slot is below the size and empty, and a slot at or above the size is always empty.
+    /// the slot is below the size, empty and not retired, a slot at or above the size is always
+    /// empty, and a retired slot is always empty and below the size.
     fn is_free_set_right_at(cs: &CapabilityTable<u8, PROOF_STORAGE>, position: usize) -> bool {
         let empty = cs.slot(position).is_none();
-        is_free_bit_set(cs, position) == (position < cs.size() && empty)
-            && (position < cs.size() || empty)
+        let below = position < cs.size();
+        let retired = cs.retired_mask()[position / 64] & (1 << (position % 64)) != 0;
+        is_free_bit_set(cs, position) == (below && empty && !retired)
+            && (below || empty)
+            && (!retired || (below && empty))
     }
 
     /// Whether the count agrees with the array: `used` is the number of occupied bits, and the
@@ -834,8 +1000,7 @@ mod verification {
             "insert_at left the count behind"
         );
 
-        let slot: u64 = kani::any();
-        let _ = cs.remove(slot);
+        let _ = cs.remove(any_key());
         assert!(
             is_count_right_at(&cs, position),
             "remove left the count behind"
@@ -884,7 +1049,7 @@ mod verification {
             "wrong after insert_at_or_above"
         );
 
-        let _ = cs.remove(kani::any());
+        let _ = cs.remove(any_key());
         assert!(is_free_set_right_at(&cs, position), "wrong after remove");
 
         let _ = cs.insert_at(kani::any(), capability());
@@ -892,7 +1057,10 @@ mod verification {
 
         assert_eq!(
             cs.is_empty(),
-            (0..FREE_WORDS).all(|w| cs.free_mask()[w] == storage::all_free_word(size, w))
+            (0..FREE_WORDS).all(|w| {
+                cs.free_mask()[w] | cs.retired_mask()[w] == storage::all_free_word(size, w)
+            }),
+            "is_empty disagrees with the free and retired words"
         );
         // `is_free_set_right_at` also said no door filled a slot at or above the size; nor did the
         // size move.
@@ -922,57 +1090,112 @@ mod verification {
         match operation {
             0 => landed = cs.insert_at_or_above(floor, capability).ok(),
             1 => drop(cs.insert(capability)),
-            2 => drop(cs.remove(kani::any())),
+            2 => drop(cs.remove(any_key())),
             3 => drop(cs.insert_at(kani::any(), capability)),
             _ => drop(cs.remove_matching(|o| *o == wanted)),
         }
         assert!(cs.peak() >= before, "the mark fell");
-        if let Some(slot) = landed {
-            assert!(slot >= floor, "a floor insert landed below its floor");
+        if let Some(key) = landed {
+            assert!(
+                key.index() as u64 >= floor,
+                "a floor insert landed below its floor"
+            );
         }
     }
 
     /// Falsification: replayable `falsifications/verification.a_removed_capability_stays_removed.patch`
-    /// **Consume-on-use is final.** For every table state and every slot (in bounds or not), once
-    /// `remove` succeeds the slot answers `NoSuchSlot` to both `get` and a second `remove`. This is
-    /// the mechanism that makes a one-shot reply capability one-shot: the caller of `remove` removes
-    /// it the instant it is invoked. The bound: every size up to [`PROOF_STORAGE`], assumed below.
+    /// **Consume-on-use is final.** For every table state and every key (in bounds or not), once
+    /// `remove` succeeds the slot is empty and refuses both `get` and a second `remove`. This is
+    /// the mechanism that makes a single-use capability single-use: its holder removes it the
+    /// instant it is used. The bound: every size up to [`PROOF_STORAGE`], assumed below.
     #[kani::proof]
     fn a_removed_capability_stays_removed() {
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
-        let slot: u64 = kani::any();
-        if cs.remove(slot).is_ok() {
+        let key = any_key();
+        if cs.remove(key).is_ok() {
             // The storage itself, before the accessors, so the claim rests on the array rather than
             // on two readers of it.
             assert!(
-                cs.slot(slot as usize).is_none(),
+                cs.slot(key.index()).is_none(),
                 "the slot still holds a capability"
             );
-            assert_eq!(cs.get(slot).err(), Some(Error::NoSuchSlot));
-            assert_eq!(cs.remove(slot).err(), Some(Error::NoSuchSlot));
+            assert!(cs.get(key).is_err());
+            assert!(cs.remove(key).is_err());
+        }
+    }
+
+    /// Falsification: replayable `falsifications/verification.a_removed_key_is_refused.patch`
+    /// **A removed key is refused as stale, by every door that takes a key.** For every table
+    /// state and every key, once `remove` succeeds, `get`, `remove` and `derive` all answer
+    /// [`Error::StaleKey`] to that key: the slot's counter moved on, so the key no longer matches,
+    /// and the refusal says why rather than looking like a key that never named anything. The
+    /// bound: every size up to [`PROOF_STORAGE`], assumed below.
+    #[kani::proof]
+    fn a_removed_key_is_refused() {
+        let size: usize = kani::any();
+        kani::assume(size <= PROOF_STORAGE);
+        let mut cs = any_capability_table(size);
+        let key = any_key();
+        if cs.remove(key).is_ok() {
+            assert_eq!(cs.get(key).err(), Some(Error::StaleKey));
+            assert_eq!(cs.derive(key, Rights::NONE).err(), Some(Error::StaleKey));
+            assert_eq!(cs.remove(key).err(), Some(Error::StaleKey));
+        }
+    }
+
+    /// Falsification: replayable `falsifications/verification.a_stale_key_never_reaches_the_new_occupant.patch`
+    /// **A key to an emptied slot never reaches what fills the slot next.** For every table state
+    /// and every key, remove through the key, then refill through any of the three filling doors:
+    /// the old key is still refused as stale by `get` and `derive`, and a refill that lands in the
+    /// same slot hands back a different key that reaches the new occupant. Covers the slot whose
+    /// counter ran out, which `any_capability_table` builds, and which is retired rather than
+    /// filled. The bound: every size up to [`PROOF_STORAGE`], assumed below.
+    /// `#[kani::unwind(5)]`: the longest loop is the first-free search over the four free-slot
+    /// words.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn a_stale_key_never_reaches_the_new_occupant() {
+        let size: usize = kani::any();
+        kani::assume(size <= PROOF_STORAGE);
+        let mut cs = any_capability_table(size);
+        let old = any_key();
+        if cs.remove(old).is_ok() {
+            let capability = Capability::new(kani::any(), Rights::from_word(kani::any()));
+            let door: u8 = kani::any();
+            let refill = match door {
+                0 => cs.insert(capability),
+                1 => cs.insert_at_or_above(kani::any(), capability),
+                _ => cs.insert_at(old.index() as u64, capability),
+            };
+            assert_eq!(cs.get(old).err(), Some(Error::StaleKey));
+            assert_eq!(cs.derive(old, Rights::NONE).err(), Some(Error::StaleKey));
+            if let Ok(new) = refill {
+                assert_ne!(new, old, "the refill handed back the old key");
+                assert_eq!(cs.get(new), Ok(capability));
+            }
         }
     }
 
     /// Falsification: replayable `falsifications/verification.remove_touches_only_its_slot.patch`
-    /// **Delete is slot-local.** Deleting any slot, in bounds or not, leaves every other slot
-    /// exactly as it was. A server holding one-shot Reply capabilities for two callers consumes
-    /// one and must still hold the other, or answering caller A would silently orphan caller B.
+    /// **Removal is slot-local.** Removing through any key, in bounds or not, leaves every other
+    /// slot exactly as it was, its generation included. A holder of two single-use capabilities
+    /// spends one and must still hold the other, and still reach it through the key it had.
     /// The bound: every size up to [`PROOF_STORAGE`], assumed below.
     #[kani::proof]
     fn remove_touches_only_its_slot() {
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
-        let victim: u64 = kani::any();
-        let other: u64 = kani::any();
-        kani::assume(victim != other);
-        kani::assume(other < PROOF_STORAGE as u64);
+        let victim = any_key();
+        let other: usize = kani::any();
+        kani::assume(other < PROOF_STORAGE);
+        kani::assume(victim.index() != other);
 
-        let before = cs.get(other);
+        let before = (cs.slot(other), cs.key(other));
         let _ = cs.remove(victim);
-        assert_eq!(cs.get(other), before);
+        assert_eq!((cs.slot(other), cs.key(other)), before);
     }
 
     /// Falsification: replayable `falsifications/verification.derive_never_widens_rights.patch`
@@ -990,10 +1213,11 @@ mod verification {
         let size: usize = kani::any();
         kani::assume((1..=PROOF_STORAGE).contains(&size));
         let mut cs = CapabilityTable::<u8, PROOF_STORAGE>::with_capacity(size).unwrap();
-        cs.insert_at(0, Capability::new(0u8, source_rights))
+        let source = cs
+            .insert_at(0, Capability::new(0u8, source_rights))
             .unwrap();
 
-        if let Ok(derived) = cs.derive(0, requested) {
+        if let Ok(derived) = cs.derive(source, requested) {
             // In raw bits, not through `is_subset`: `derive` guards on that predicate, so a
             // claim phrased through it would hold for any consistently wrong `is_subset`.
             assert_eq!(

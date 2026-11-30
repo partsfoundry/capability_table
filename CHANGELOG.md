@@ -6,7 +6,7 @@ sentence beside it.
 ## Unreleased
 
 - First version.
-- A table's capacity is chosen at creation (`with_capacity`) and never changes. `capacity`
+- A table takes its capacity at creation (`with_capacity`) and never changes it. `capacity`
   answers it.
 - The free-slot set is four words, and `MAXIMUM_SLOTS` is 256: 39 slots is the largest table
   measured in use, and the bound gives it six times the room.
@@ -27,6 +27,10 @@ sentence beside it.
   `with_capacity`.
 - Names follow std: `used` is now `len`, `intersect` is now `intersection`, and `is_subset_of` is
   now `is_subset`. `allows` stays, and the documentation finds it under `is_superset` and `contains`.
+- A `Key` names a slot, in place of a bare number. A key holds the slot's index and a counter that
+  each removal advances. The table refuses an old key with the new `Error::StaleKey`, so a kept key
+  never reaches a later occupant. `insert_at` still takes an index. The table retires a slot whose
+  counter runs out. The names, the 32-bit width and the retire rule are provisional.
 
 ## BUGS
 

@@ -4,20 +4,20 @@ The defect: `remove` clears the whole table rather than one slot, which is
 `remove_matching` with a predicate that says yes to everything. The two live next
 to each other in this file and one is a revocation sweep over every slot, so
 reaching for the wrong body is the plausible mistake rather than an invented one.
-The authority cost is a holder of two one-shot capabilities for two different
+The authority cost is a holder of two single-use capabilities for two different
 parties: using the one for the first silently destroys the one for the second, who
 then waits for an answer nothing can send.
 
-Expected to fail: the harness's only assertion, `assert_eq!(cs.get(other),
-before)`, on any table with an occupied slot other than the victim.
+Expected to fail: the harness's only assertion, `assert_eq!((cs.slot(other),
+cs.key(other)), before)`, on any table with an occupied slot other than the victim.
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -584,7 +584,11 @@
+@@ -729,7 +729,11 @@
      #[doc(alias = "delete")]
-     pub fn remove(&mut self, slot: u64) -> Result<Capability<O>, Error> {
-         let slot = usize::try_from(slot).map_err(|_| Error::NoSuchSlot)?;
+     pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
+         let slot = self.resolve(key)?;
 -        self.empty(slot).ok_or(Error::NoSuchSlot)
 +        let taken = self.empty(slot).ok_or(Error::NoSuchSlot);
 +        for t in 0..N {
@@ -26,4 +26,4 @@ diff --git a/src/lib.rs b/src/lib.rs
 +        taken
      }
  
-     /// **The occupied slots, lowest first, as `(slot, capability)`**: a read-only walk that costs a
+     /// **The occupied slots, lowest first, as `(key, capability)`**: a read-only walk that costs a

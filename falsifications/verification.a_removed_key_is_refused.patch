@@ -1,0 +1,28 @@
+Falsifies `capability_table::a_removed_key_is_refused`.
+
+The defect: `empty` takes the capability and frees the slot, and does not advance
+the slot's generation counter. Everything else about a removal still holds: the
+slot is empty, the free bit and the count are right, and a second removal through
+the same key fails. What is lost is the reason. The old key still matches the
+slot's generation, so the table answers it `NoSuchSlot`, as if the key had never
+named anything, and the next occupant of the slot answers to it (the harness
+`a_stale_key_never_reaches_the_new_occupant` states that half).
+
+It is the plausible mistake because the counter is the newest of the records
+`empty` keeps, and a removal that forgets it passes every test written before keys.
+
+Expected to fail: `assert_eq!(cs.get(key).err(), Some(Error::StaleKey))`, the first
+assertion, on any table state whose named slot was occupied: `get` answers
+`NoSuchSlot`.
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -584,7 +584,6 @@
+         pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
+             let capability = self.slots.get_mut(slot)?.take()?;
+             let generation = self.generations[slot].wrapping_add(1);
+-            self.generations[slot] = generation;
+             let bit = 1u64 << (slot % WORD_BITS);
+             if generation == 0 {
+                 self.retired[slot / WORD_BITS] |= bit;
