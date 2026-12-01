@@ -6,10 +6,14 @@ rust-version = "1.85"
 description = "A table, sized at creation, of unforgeable capabilities with rights that only narrow, proven with Kani"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/partsfoundry/capability_table"
+documentation = "https://docs.rs/capability_table"
 readme = "README.md"
 keywords = ["capability", "rights", "no-std", "kani", "security"]
 categories = ["no-std", "embedded", "os"]
 publish = false     # held until the maintainers decide the first release
+# The package holds the library and what a reader of it needs; the proofs' falsification patches,
+# the workflows and the repository's scaffolding stay in the repository.
+include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE-*"]
 
 # no_std for bare-metal targets, std for host tests. A capability table is an array of slots, each holding a
 # capability: an object the owner chooses and the rights held over it. A program names a capability
@@ -40,5 +44,7 @@ doc_markdown = "warn"
 
 [dev-dependencies]
 # The crate's own tests turn `peak` on, so `cargo test` and a mutation run reach `highest_seen`;
-# a program that depends on the crate still gets it only by asking.
-capability_table = { version = "0.1.0", path = ".", features = ["peak"] }
+# a program that depends on the crate still gets it only by asking. The entry has no `version`, so
+# `cargo package` leaves it out of the published manifest instead of looking for this crate on
+# crates.io.
+capability_table = { path = ".", features = ["peak"] }

@@ -7,6 +7,33 @@
 //!
 //! # Examples
 //!
+//! A table holds what one holder may name. The owner files a capability, passes a narrower copy
+//! into a second holder's table, and takes the first one back.
+//!
+//! ```
+//! use capability_table::{Capability, CapabilityTable, Error, Rights};
+//!
+//! let mut lender: CapabilityTable<u32, 16> = CapabilityTable::new();
+//! let mut borrower: CapabilityTable<u32, 16> = CapabilityTable::new();
+//!
+//! // The lender may read and write object 7, and pass it on.
+//! let held = Rights::READ.union(Rights::WRITE).union(Rights::GRANT);
+//! let key = lender.insert(Capability::new(7, held))?;
+//!
+//! // The borrower gets a read-only copy, filed in its own table.
+//! let copy = lender.derive(key, Rights::READ)?;
+//! let borrowed = borrower.insert(copy)?;
+//! assert_eq!(borrower.get(borrowed)?.rights(), Rights::READ);
+//!
+//! // Asking for more than the lender holds is refused, not clamped.
+//! assert_eq!(lender.derive(key, Rights::ALL), Err(Error::CannotWiden));
+//!
+//! // The lender's own capability leaves its table; the old key now names nothing.
+//! lender.remove(key)?;
+//! assert_eq!(lender.get(key), Err(Error::StaleKey));
+//! # Ok::<(), Error>(())
+//! ```
+
 //! Rights narrow by intersection, so a capability passed on never carries more than was held.
 //!
 //! ```
@@ -22,7 +49,8 @@
 //! assert!(passed_on.is_subset(held));
 //! ```
 //!
-//! No operation widens:
+//! Intersection never widens. `union` does, which is why delegation goes through
+//! [`Capability::delegate`] and [`CapabilityTable::derive`], and never through `union`:
 //!
 //! ```
 //! use capability_table::Rights;
@@ -34,13 +62,18 @@
 //! ```
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use core::num::NonZeroU32;
 
 /// What you may do with a capability.
 ///
-/// Rights only narrow: [`CapabilityTable::derive`] cannot widen them, because the type offers no
-/// operation that would.
+/// Rights only narrow on the way from one holder to the next: [`Capability::delegate`] and
+/// [`CapabilityTable::derive`] refuse a copy that holds a right its source lacks. [`union`]
+/// widens a set; an owner uses it to build the rights it hands out, and a holder never reaches it
+/// through a table.
+///
+/// [`union`]: Self::union
 ///
 /// # The bit layout
 ///
@@ -53,7 +86,7 @@ use core::num::NonZeroU32;
 /// The word keeps its top bit set as a presence marker, so it is never zero. `Option<Rights>` and
 /// `Option<Capability<O>>` use the zero word for `None`, and an empty slot costs no space beyond the
 /// capability, whatever the object type.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rights(NonZeroU32);
 
 /// The bit [`Rights`] keeps set in its word, which is no right. [`Rights::bits`] clears it.
@@ -71,11 +104,9 @@ impl Rights {
     /// which makes delegation a decision rather than an accident.
     pub const GRANT: Rights = Rights::from_word(1 << 2);
 
-    /// The right to **learn what exists**, as distinct from acting on it: the table's twin of a
-    /// directory's `ENUMERATE`.
-    ///
-    /// A domain names its members and never acts on them, so a survey takes this rather than the
-    /// `READ` that a receive and a reap take. An owner decides which objects consult it.
+    /// The right to **learn what exists**, as distinct from acting on it: to list what a
+    /// container holds without reading or changing any member. An owner decides which objects
+    /// consult it.
     pub const ENUMERATE: Rights = Rights::from_word(1 << 3);
 
     /// **The right to attach something to the object.** Held on a container, it lets a new
@@ -100,6 +131,7 @@ impl Rights {
 
     /// The raw bit pattern, for carrying rights across a boundary as an integer.
     /// [`from_bits_truncate`](Self::from_bits_truncate) is the inverse.
+    #[must_use]
     pub const fn bits(self) -> u32 {
         self.0.get() & !PRESENT
     }
@@ -119,11 +151,14 @@ impl Rights {
     /// dropped, so a caller cannot conjure a right that does not exist. The name follows the
     /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
     /// `from_bits` would refuse it.
+    #[must_use]
     pub const fn from_bits_truncate(bits: u32) -> Rights {
         Rights::from_word(bits & Rights::ALL.bits())
     }
 
-    /// Every right either side holds.
+    /// Every right either side holds. This widens, so it builds a set of rights for the owner to
+    /// hand out; passing a capability on goes through [`Capability::delegate`] instead.
+    #[must_use]
     pub const fn union(self, other: Rights) -> Rights {
         Rights::from_word(self.bits() | other.bits())
     }
@@ -131,6 +166,7 @@ impl Rights {
     /// Only the rights both sides hold, named as `BTreeSet::intersection` is. The one operation on
     /// the delegation path: it can only narrow, never widen, which is the monotonicity the whole
     /// model rests on.
+    #[must_use]
     pub const fn intersection(self, other: Rights) -> Rights {
         Rights::from_word(self.bits() & other.bits())
     }
@@ -139,26 +175,78 @@ impl Rights {
     /// named for what a check asks rather than for the set relation.
     #[doc(alias = "is_superset")]
     #[doc(alias = "contains")]
+    #[must_use]
     pub const fn allows(self, needed: Rights) -> bool {
         self.bits() & needed.bits() == needed.bits()
     }
 
     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
     /// named as `BTreeSet::is_subset` is.
+    #[must_use]
     pub const fn is_subset(self, other: Rights) -> bool {
         self.bits() & !other.bits() == 0
     }
 }
 
+impl Default for Rights {
+    /// [`Rights::NONE`], as an empty set is the default of the standard library's sets.
+    fn default() -> Rights {
+        Rights::NONE
+    }
+}
+
+/// The six rights with their names, in bit order, for [`Debug`](core::fmt::Debug).
+const NAMES: [(Rights, &str); 6] = [
+    (Rights::READ, "READ"),
+    (Rights::WRITE, "WRITE"),
+    (Rights::GRANT, "GRANT"),
+    (Rights::ENUMERATE, "ENUMERATE"),
+    (Rights::BIND, "BIND"),
+    (Rights::REVOKE, "REVOKE"),
+];
+
 impl core::fmt::Debug for Rights {
-    /// The rights bits, without the marker: `Rights(5)` is `READ` and `GRANT`.
+    /// The names of the rights held, as `bitflags` prints them: `Rights(READ | GRANT)`, and
+    /// `Rights(NONE)` for no rights at all.
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.debug_tuple("Rights").field(&self.bits()).finish()
+        formatter.write_str("Rights(")?;
+        let mut rest = self.bits();
+        if rest == 0 {
+            formatter.write_str("NONE")?;
+        }
+        let mut separator = "";
+        for (right, name) in NAMES {
+            if self.allows(right) {
+                formatter.write_str(separator)?;
+                formatter.write_str(name)?;
+                separator = " | ";
+                rest &= !right.bits();
+            }
+        }
+        // No public constructor keeps an undefined bit, but the word is printed whole.
+        if rest != 0 {
+            write!(formatter, "{separator}{rest:#x}")?;
+        }
+        formatter.write_str(")")
+    }
+}
+
+impl core::fmt::Binary for Rights {
+    /// [`bits`](Rights::bits) in binary, as `bitflags` prints it.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits(), formatter)
+    }
+}
+
+impl core::fmt::LowerHex for Rights {
+    /// [`bits`](Rights::bits) in hexadecimal, as `bitflags` prints it.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits(), formatter)
     }
 }
 
 /// A capability: **an object, and what you may do with it.**
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Capability<O> {
     object: O,
     rights: Rights,
@@ -176,16 +264,19 @@ impl<O> Capability<O> {
     /// assert_eq!(*handle.object(), 7);
     /// assert_eq!(handle.rights(), Rights::READ);
     /// ```
+    #[must_use]
     pub const fn new(object: O, rights: Rights) -> Self {
         Self { object, rights }
     }
 
     /// What this capability names.
+    #[must_use]
     pub const fn object(&self) -> &O {
         &self.object
     }
 
     /// What the holder may do with the object.
+    #[must_use]
     pub const fn rights(&self) -> Rights {
         self.rights
     }
@@ -196,8 +287,26 @@ impl<O: Copy> Capability<O> {
     /// must hold [`Rights::GRANT`], and the copy may only narrow. The copy names the same object.
     /// [`CapabilityTable::derive`] applies it to a slot, so the rule has one body.
     ///
-    /// Without `GRANT` the answer is [`Error::GrantRequired`], whatever `rights` asks for. With it,
-    /// asking for a right the source lacks is [`Error::CannotWiden`], not a silent clamp.
+    /// ```
+    /// use capability_table::{Capability, Error, Rights};
+    ///
+    /// let held = Capability::new(7u32, Rights::READ.union(Rights::GRANT));
+    /// let copy = held.delegate(Rights::READ)?;
+    /// assert_eq!(copy.rights(), Rights::READ);
+    ///
+    /// // The copy lacks GRANT, so it cannot be passed on again.
+    /// assert_eq!(copy.delegate(Rights::READ), Err(Error::GrantRequired));
+    /// // Nor can the source hand on a right it does not hold.
+    /// assert_eq!(held.delegate(Rights::WRITE), Err(Error::CannotWiden));
+    /// # Ok::<(), Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::GrantRequired`] when this capability lacks [`Rights::GRANT`], whatever `rights`
+    ///   asks for.
+    /// - [`Error::CannotWiden`] when `rights` holds a right this capability lacks. The copy is
+    ///   refused, not clamped.
     pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {
         if !self.rights.allows(Rights::GRANT) {
             return Err(Error::GrantRequired);
@@ -214,6 +323,7 @@ impl<O> Capability<O> {
     /// authority created outside [`CapabilityTable::derive`], such as carving a child resource
     /// out of a parent. The harness `split_never_widens_rights` proves it, so a `GRANT`-less parent
     /// cannot mint itself a `GRANT`-bearing child.
+    #[must_use]
     pub fn mint_child(&self, object: O) -> Capability<O> {
         Capability::new(object, self.rights)
     }
@@ -308,11 +418,13 @@ impl Key {
     /// **A key from its raw word**, for a key that crossed a boundary as an integer. Every word is
     /// a key: the table, not this constructor, decides whether it names anything. The inverse of
     /// [`bits`](Self::bits).
+    #[must_use]
     pub const fn from_bits(bits: u64) -> Key {
         Key(bits)
     }
 
     /// The raw word, for carrying a key across a boundary as an integer.
+    #[must_use]
     pub const fn bits(self) -> u64 {
         self.0
     }
@@ -432,6 +544,7 @@ mod storage {
 
         /// **A new table holds nothing**: its holder can name nothing until somebody hands it
         /// something. The table has all `N` slots.
+        #[must_use]
         pub const fn new() -> Self {
             match Self::with_capacity(N) {
                 Some(table) => table,
@@ -451,6 +564,7 @@ mod storage {
         /// assert_eq!(table.capacity(), 16);
         /// assert!(CapabilityTable::<u32, 64>::with_capacity(65).is_none());
         /// ```
+        #[must_use]
         pub const fn with_capacity(capacity: usize) -> Option<Self> {
             // The compile-time wall `MAXIMUM_SLOTS` describes, evaluated for each `N` that is
             // instantiated: the one constructor refuses storage the free-slot set cannot cover.
@@ -619,6 +733,7 @@ mod storage {
         }
 
         /// How many slots are occupied right now, as `len` counts the elements of a std collection.
+        #[must_use]
         pub fn len(&self) -> usize {
             self.used as usize
         }
@@ -652,18 +767,24 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// How many slots the table has, occupied or not: chosen when it was made, by
     /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
     /// [`len`](Self::len) counts the occupied ones.
+    #[must_use]
     pub const fn capacity(&self) -> usize {
         self.size()
     }
 
     /// Whether every slot is currently empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.all_free()
     }
 
-    /// Look up a key. **The entire security mechanism, and it is a bounds check and a compare**:
-    /// an index past the size or an empty slot is [`Error::NoSuchSlot`], and a key whose
-    /// generation is not the slot's is [`Error::StaleKey`].
+    /// Look up a key. **The entire security mechanism, and it is a bounds check and a compare.**
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NoSuchSlot`] when the key's index is at or above the capacity, or its slot is
+    ///   empty.
+    /// - [`Error::StaleKey`] when the slot has been emptied since the key was made.
     pub fn get(&self, key: Key) -> Result<Capability<O>, Error> {
         let slot = self.resolve(key)?;
         self.slot(slot).ok_or(Error::NoSuchSlot)
@@ -672,6 +793,10 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// Put a capability in the first free slot. An owner may call it for every short-lived
     /// capability it hands out, which is why it is one `trailing_zeros` per word and not a scan of
     /// the slots (see the free-slot set's own doc).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoFreeSlot`] when every slot is occupied or retired. The capability is dropped.
     pub fn insert(&mut self, capability: Capability<O>) -> Result<Key, Error> {
         let slot = self.first_free().ok_or(Error::NoFreeSlot)?;
         self.fill(slot, capability);
@@ -681,6 +806,11 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// Put a capability in the **first free slot at or above `floor`**. [`insert`](Self::insert) is
     /// `floor` 0. A program's low slots can be fixed by number, with an empty one meaning "not
     /// granted", so what the program makes for itself must land above them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoFreeSlot`] when no slot at or above `floor` is free, including when `floor` is at
+    /// or above the capacity.
     pub fn insert_at_or_above(
         &mut self,
         floor: u64,
@@ -700,8 +830,13 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// slot a holder reads by number.
     ///
     /// `slot` is an index, not a key: the owner chose it, and the key handed back names it at its
-    /// current generation, zero on first use. A retired slot is [`Error::NoSuchSlot`], because it
-    /// will never hold anything again.
+    /// current generation, zero on first use.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NoSuchSlot`] when `slot` is at or above the capacity, or the slot is retired and
+    ///   will never hold anything again.
+    /// - [`Error::SlotOccupied`] when the slot holds a capability.
     pub fn insert_at(&mut self, slot: u64, capability: Capability<O>) -> Result<Key, Error> {
         if slot >= self.size() as u64 {
             return Err(Error::NoSuchSlot);
@@ -720,15 +855,20 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// **A copy of the capability `from` names, with rights that are no greater**, for the
     /// caller to file.
     ///
-    /// The way authority is passed on, by [`Capability::delegate`]: an empty slot is
-    /// [`Error::NoSuchSlot`], a stale key is [`Error::StaleKey`], the source must hold [`Rights::GRANT`] ([`Error::GrantRequired`]),
-    /// and asking for rights it does not hold is [`Error::CannotWiden`], not a silent clamp: a
-    /// loader that quietly grants less than was asked for is a loader nobody can reason about.
+    /// The way authority is passed on: [`get`](Self::get), then [`Capability::delegate`]. A
+    /// request for rights the source does not hold is refused rather than clamped, because an
+    /// owner that quietly grants less than was asked for is one nobody can reason about.
     ///
     /// The copy is returned rather than filed because it usually lands somewhere else: another
     /// table, or a message waiting for its receiver. An owner that must read the source and file
     /// the copy with nothing between them calls this under the hold that files it, then
     /// [`insert`](Self::insert) or [`insert_at`](Self::insert_at) on the table that receives it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them.
+    /// - [`Error::GrantRequired`] and [`Error::CannotWiden`] as [`Capability::delegate`] answers
+    ///   them.
     pub fn derive(&self, from: Key, rights: Rights) -> Result<Capability<O>, Error> {
         self.get(from)?.delegate(rights)
     }
@@ -749,6 +889,11 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     ///
     /// The removal advances the slot's generation, so `key` and every copy of it are refused from
     /// now on with [`Error::StaleKey`], even once the slot holds something else.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them. Nothing
+    /// changes.
     #[doc(alias = "delete")]
     pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
         let slot = self.resolve(key)?;
@@ -757,15 +902,17 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
 
     /// **The occupied slots, lowest first, as `(key, capability)`**: a read-only walk that costs a
     /// table's occupancy and not its capacity, because it follows the occupied masks as
-    /// [`remove_matching`](Self::remove_matching) does.
-    pub fn iter(&self) -> impl Iterator<Item = (Key, Capability<O>)> + '_ {
-        (0..Self::WORDS).flat_map(move |word| {
-            set_bits(self.occupied_word(word)).filter_map(move |bit| {
-                let slot = word * u64::BITS as usize + bit;
-                self.slot(slot)
-                    .map(|capability| (self.key(slot), capability))
-            })
-        })
+    /// [`remove_matching`](Self::remove_matching) does. `for (key, capability) in &table` walks
+    /// the same way.
+    #[must_use]
+    pub fn iter(&self) -> Iter<'_, O, N> {
+        Iter {
+            table: self,
+            words: 0..Self::WORDS,
+            word: 0,
+            occupied: 0,
+            left: 0..0,
+        }
     }
 
     /// Empty every occupied slot whose object satisfies `matches`, in place, and answer how many
@@ -786,6 +933,62 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
             }
         }
         emptied
+    }
+}
+
+/// **The walk over a table's occupied slots**, lowest first, as `(key, capability)`. Made by
+/// [`CapabilityTable::iter`], and by a `for` loop over `&table`.
+///
+/// It reads each occupied slot once and skips a word of 64 empty slots with one compare. The name
+/// `Iter` is provisional.
+pub struct Iter<'a, O, const N: usize> {
+    table: &'a CapabilityTable<O, N>,
+    /// The free-slot words not yet entered.
+    words: core::ops::Range<usize>,
+    /// The free-slot word the walk is in.
+    word: usize,
+    /// The occupied slots of that word not yet visited.
+    occupied: u64,
+    /// How many of them are left, counted when the walk entered the word.
+    left: core::ops::Range<u32>,
+}
+
+impl<O: Copy, const N: usize> Iterator for Iter<'_, O, N> {
+    type Item = (Key, Capability<O>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        // Both ranges are counted, not computed, so the walk ends whatever the words hold.
+        let slot = loop {
+            if self.left.next().is_some() {
+                let bit = self.occupied.trailing_zeros() as usize;
+                self.occupied &= self.occupied - 1; // clear the lowest set bit
+                break self.word * WORD_BITS + bit;
+            }
+            self.word = self.words.next()?;
+            self.occupied = self.table.occupied_word(self.word);
+            self.left = 0..self.occupied.count_ones();
+        };
+        // An occupied bit means a filled slot, which `the_free_mask_is_the_empty_slots` proves.
+        let capability = self.table.slot(slot)?;
+        Some((self.table.key(slot), capability))
+    }
+}
+
+impl<O: Copy, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
+
+impl<'a, O: Copy, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
+    type Item = (Key, Capability<O>);
+    type IntoIter = Iter<'a, O, N>;
+
+    fn into_iter(self) -> Iter<'a, O, N> {
+        self.iter()
+    }
+}
+
+impl<O: Copy + core::fmt::Debug, const N: usize> core::fmt::Debug for CapabilityTable<O, N> {
+    /// The occupied slots as a map from key to capability, lowest slot first.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_map().entries(self.iter()).finish()
     }
 }
 

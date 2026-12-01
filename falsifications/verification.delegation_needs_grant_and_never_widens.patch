@@ -10,9 +10,9 @@ without the `GRANT` bit and a request inside it.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -199,9 +199,6 @@
-     /// Without `GRANT` the answer is [`Error::GrantRequired`], whatever `rights` asks for. With it,
-     /// asking for a right the source lacks is [`Error::CannotWiden`], not a silent clamp.
+@@ -308,9 +308,6 @@ impl<O: Copy> Capability<O> {
+     /// - [`Error::CannotWiden`] when `rights` holds a right this capability lacks. The copy is
+     ///   refused, not clamped.
      pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {
 -        if !self.rights.allows(Rights::GRANT) {
 -            return Err(Error::GrantRequired);

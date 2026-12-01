@@ -15,9 +15,11 @@ the size, which is part of the type.
 ## What it does
 
 - `Rights` is a set of six rights (`READ`, `WRITE`, `GRANT`, `ENUMERATE`, `BIND`, `REVOKE`) with
-  `union`, `intersection`, `allows` and `is_subset`, and no operation that widens.
-  `from_bits_truncate` takes any 32-bit word, such as one from an untrusted caller, and keeps only
-  the defined bits.
+  `union`, `intersection`, `allows` and `is_subset`. `union` widens, for an owner building the
+  rights it hands out; a capability passed on goes through `delegate` or `derive`, which only
+  narrow. `from_bits_truncate` takes any 32-bit word, such as one from an untrusted caller, and
+  keeps only the defined bits. `Debug` prints the names of the rights held, as
+  `Rights(READ | GRANT)`, and `{:x}` and `{:b}` print `bits()`.
 - `Capability<O>` is an object and its rights. `delegate` copies it with narrower rights, and only
   when it holds `GRANT`. `mint_child` gives a new object the parent's rights exactly.
 - `Key` names one slot at one generation: the slot's index in the low 16 bits, and in the high 48
@@ -33,12 +35,40 @@ the size, which is part of the type.
   key of the slot it filled. `derive` returns a copy of a key's capability with narrowed rights,
   for the caller to file in this table or another. `remove` empties a key's slot and hands back
   what it held, and `remove_matching` empties every slot whose object matches and answers how
-  many. `iter` walks the occupied slots in order, with their keys. `len` and `capacity` count the
-  slots in use and the slots in all.
+  many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys,
+  and `Debug` prints them as a map from key to capability. `len` and `capacity` count the slots in
+  use and the slots in all.
 - With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
   has reached, with that table's capacity.
 
 ## EXAMPLES
+
+A table holds what one holder may name. The owner files a capability, passes a narrower copy into
+a second holder's table, and takes the first one back.
+
+```rust
+use capability_table::{Capability, CapabilityTable, Error, Rights};
+
+let mut lender: CapabilityTable<u32, 16> = CapabilityTable::new();
+let mut borrower: CapabilityTable<u32, 16> = CapabilityTable::new();
+
+// The lender may read and write object 7, and pass it on.
+let held = Rights::READ.union(Rights::WRITE).union(Rights::GRANT);
+let key = lender.insert(Capability::new(7, held))?;
+
+// The borrower gets a read-only copy, filed in its own table.
+let copy = lender.derive(key, Rights::READ)?;
+let borrowed = borrower.insert(copy)?;
+assert_eq!(borrower.get(borrowed)?.rights(), Rights::READ);
+
+// Asking for more than the lender holds is refused, not clamped.
+assert_eq!(lender.derive(key, Rights::ALL), Err(Error::CannotWiden));
+
+// The lender's own capability leaves its table; the old key now names nothing.
+lender.remove(key)?;
+assert_eq!(lender.get(key), Err(Error::StaleKey));
+# Ok::<(), Error>(())
+```
 
 Rights narrow by intersection, so a capability passed on never carries more than its holder had.
 
@@ -55,7 +85,8 @@ assert_eq!(passed_on, Rights::READ);
 assert!(passed_on.is_subset(held));
 ```
 
-No operation widens:
+Intersection never widens. `union` does, which is why delegation goes through `delegate` and
+`derive`, and never through `union`:
 
 ```rust
 use capability_table::Rights;

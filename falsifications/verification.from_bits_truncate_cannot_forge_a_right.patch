@@ -11,12 +11,12 @@ Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -120,7 +120,7 @@
-     /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
+@@ -153,7 +153,7 @@ impl Rights {
      /// `from_bits` would refuse it.
+     #[must_use]
      pub const fn from_bits_truncate(bits: u32) -> Rights {
 -        Rights::from_word(bits & Rights::ALL.bits())
 +        Rights::from_word(bits)
      }
  
-     /// Every right either side holds.
+     /// Every right either side holds. This widens, so it builds a set of rights for the owner to

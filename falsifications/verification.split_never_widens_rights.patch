@@ -16,9 +16,9 @@ the equality panics first.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -215,7 +215,7 @@
-     /// out of a parent. The harness `split_never_widens_rights` proves it, so a `GRANT`-less parent
+@@ -325,7 +325,7 @@ impl<O> Capability<O> {
      /// cannot mint itself a `GRANT`-bearing child.
+     #[must_use]
      pub fn mint_child(&self, object: O) -> Capability<O> {
 -        Capability::new(object, self.rights)
 +        Capability::new(object, self.rights.union(Rights::GRANT))

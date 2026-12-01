@@ -18,9 +18,9 @@ proposes deleting it; the record is what lets somebody argue about that with evi
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -146,7 +146,7 @@
-     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
+@@ -184,7 +184,7 @@ impl Rights {
      /// named as `BTreeSet::is_subset` is.
+     #[must_use]
      pub const fn is_subset(self, other: Rights) -> bool {
 -        self.bits() & !other.bits() == 0
 +        self.bits() & other.bits() == 0
