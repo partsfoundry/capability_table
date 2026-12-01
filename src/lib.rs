@@ -908,8 +908,10 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     pub fn iter(&self) -> Iter<'_, O, N> {
         Iter {
             table: self,
+            words: 0..Self::WORDS,
             word: 0,
-            occupied: self.occupied_word(0),
+            occupied: 0,
+            left: 0..0,
         }
     }
 
@@ -941,25 +943,31 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
 /// `Iter` is provisional.
 pub struct Iter<'a, O, const N: usize> {
     table: &'a CapabilityTable<O, N>,
+    /// The free-slot words not yet entered.
+    words: core::ops::Range<usize>,
     /// The free-slot word the walk is in.
     word: usize,
     /// The occupied slots of that word not yet visited.
     occupied: u64,
+    /// How many of them are left, counted when the walk entered the word.
+    left: core::ops::Range<u32>,
 }
 
 impl<O: Copy, const N: usize> Iterator for Iter<'_, O, N> {
     type Item = (Key, Capability<O>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        while self.occupied == 0 {
-            if self.word + 1 >= CapabilityTable::<O, N>::WORDS {
-                return None;
+        // Both ranges are counted, not computed, so the walk ends whatever the words hold.
+        let slot = loop {
+            if self.left.next().is_some() {
+                let bit = self.occupied.trailing_zeros() as usize;
+                self.occupied &= self.occupied - 1; // clear the lowest set bit
+                break self.word * WORD_BITS + bit;
             }
-            self.word += 1;
+            self.word = self.words.next()?;
             self.occupied = self.table.occupied_word(self.word);
-        }
-        let slot = self.word * WORD_BITS + self.occupied.trailing_zeros() as usize;
-        self.occupied &= self.occupied - 1; // clear the lowest set bit; each slot visited once
+            self.left = 0..self.occupied.count_ones();
+        };
         // An occupied bit means a filled slot, which `the_free_mask_is_the_empty_slots` proves.
         let capability = self.table.slot(slot)?;
         Some((self.table.key(slot), capability))
