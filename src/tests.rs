@@ -1,7 +1,7 @@
 use super::*;
 use crate::MAXIMUM_GENERATION;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Object {
     Console,
     PageFrame(u64),
@@ -219,6 +219,44 @@ fn iter_walks_the_occupied_slots_in_order() {
     for (slot, held) in cs.iter() {
         assert_eq!(cs.get(slot), Ok(held));
     }
+    // A `for` loop over `&table` is the same walk.
+    let mut count = 0;
+    for (slot, held) in &cs {
+        assert_eq!(cs.get(slot), Ok(held));
+        count += 1;
+    }
+    assert_eq!(count, 2);
+}
+
+/// **The walk crosses words, skips empty ones and stays ended.** Its state is one word of
+/// occupied bits at a time, so a word with nothing in it, the last slot of a word and the first
+/// of the next are where it could go wrong.
+#[test]
+fn the_walk_crosses_empty_words_and_stays_ended() {
+    extern crate std;
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
+    let mut cs: CapabilityTable<Object, 256> = CapabilityTable::new();
+    for slot in [0, 63, 64, 255] {
+        cs.insert_at(slot, capability(slot)).unwrap();
+    }
+    let mut walk = cs.iter();
+    for slot in [0, 63, 64, 255] {
+        assert_eq!(walk.next(), Some((fresh(slot), capability(slot))));
+    }
+    assert_eq!(walk.next(), None);
+    assert_eq!(walk.next(), None);
+    // Only the last word holds anything: the walk skips three empty words to reach it.
+    let mut last: CapabilityTable<Object, 256> = CapabilityTable::new();
+    last.insert_at(200, capability(1)).unwrap();
+    assert_eq!(
+        last.iter().collect::<std::vec::Vec<_>>(),
+        [(fresh(200), capability(1))]
+    );
+    // A table of no slots and a table smaller than one word walk nothing past their size.
+    let empty: CapabilityTable<Object, 0> = CapabilityTable::new();
+    assert_eq!(empty.iter().next(), None);
+    let small = CapabilityTable::<Object, 8>::with_capacity(3).unwrap();
+    assert_eq!(small.iter().next(), None);
 }
 
 /// A specific slot that is occupied is `SlotOccupied`, and a full table is `NoFreeSlot`: two
@@ -701,7 +739,81 @@ fn the_marker_bit_is_no_right() {
     extern crate std;
     assert_eq!(
         std::format!("{:?}", Rights::READ.union(Rights::GRANT)),
-        "Rights(5)"
+        "Rights(READ | GRANT)"
+    );
+}
+
+/// **`Rights` prints the names it holds**, in bit order, `NONE` for the empty set, and any bit
+/// without a name in hexadecimal; `{:x}` and `{:b}` print the bits without the marker.
+#[test]
+fn rights_print_their_names_and_their_bits() {
+    extern crate std;
+    use std::format;
+    assert_eq!(format!("{:?}", Rights::NONE), "Rights(NONE)");
+    assert_eq!(format!("{:?}", Rights::REVOKE), "Rights(REVOKE)");
+    assert_eq!(
+        format!("{:?}", Rights::ALL),
+        "Rights(READ | WRITE | GRANT | ENUMERATE | BIND | REVOKE)"
+    );
+    assert_eq!(
+        format!(
+            "{:?}",
+            Rights::WRITE.union(Rights::ENUMERATE).union(Rights::BIND)
+        ),
+        "Rights(WRITE | ENUMERATE | BIND)"
+    );
+    // No public constructor keeps an undefined bit; the private one shows how one would print.
+    assert_eq!(format!("{:?}", Rights::from_word(1 << 10)), "Rights(0x400)");
+    assert_eq!(
+        format!("{:?}", Rights::from_word(1 | 1 << 10)),
+        "Rights(READ | 0x400)"
+    );
+    assert_eq!(format!("{:x}", Rights::ALL), "3f");
+    assert_eq!(format!("{:#x}", Rights::GRANT), "0x4");
+    assert_eq!(format!("{:b}", Rights::READ.union(Rights::GRANT)), "101");
+    assert_eq!(format!("{:#b}", Rights::NONE), "0b0");
+}
+
+/// **The common traits**: `Rights::default()` is no rights, and equal rights and equal
+/// capabilities hash alike, so a caller can key a map on either.
+#[test]
+fn rights_and_capabilities_default_and_hash() {
+    extern crate std;
+    use core::hash::{BuildHasher, Hash};
+    assert_eq!(Rights::default(), Rights::NONE);
+    let state = std::hash::RandomState::new();
+    let hash = |value: &dyn Fn(&mut std::hash::DefaultHasher)| {
+        let mut hasher = state.build_hasher();
+        value(&mut hasher);
+        core::hash::Hasher::finish(&hasher)
+    };
+    let read = Rights::READ;
+    let read_again = Rights::from_bits_truncate(1);
+    assert_eq!(hash(&|h| read.hash(h)), hash(&|h| read_again.hash(h)));
+    assert_ne!(hash(&|h| read.hash(h)), hash(&|h| Rights::WRITE.hash(h)));
+    let one = Capability::new(Object::Console, Rights::READ);
+    let same = Capability::new(Object::Console, Rights::READ);
+    let other = Capability::new(Object::Console, Rights::WRITE);
+    assert_eq!(hash(&|h| one.hash(h)), hash(&|h| same.hash(h)));
+    assert_ne!(hash(&|h| one.hash(h)), hash(&|h| other.hash(h)));
+    let mut set = std::collections::HashSet::new();
+    assert!(set.insert(one));
+    assert!(!set.insert(same));
+    assert!(set.insert(other));
+}
+
+/// **A table prints its occupied slots as a map** from key to capability, lowest first.
+#[test]
+fn a_table_prints_its_occupied_slots() {
+    extern crate std;
+    let mut cs: CapabilityTable<u8, 8> = CapabilityTable::new();
+    assert_eq!(std::format!("{cs:?}"), "{}");
+    cs.insert_at(5, Capability::new(9, Rights::READ)).unwrap();
+    cs.insert_at(1, Capability::new(4, Rights::NONE)).unwrap();
+    assert_eq!(
+        std::format!("{cs:?}"),
+        "{Key { index: 1, generation: 0 }: Capability { object: 4, rights: Rights(NONE) }, \
+         Key { index: 5, generation: 0 }: Capability { object: 9, rights: Rights(READ) }}"
     );
 }
 

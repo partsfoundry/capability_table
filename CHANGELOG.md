@@ -34,6 +34,20 @@ sentence beside it.
   256, so 16 index bits are ample. A slot reused once every microsecond retires after about nine
   years, where a 32-bit counter retired it after about 72 minutes. The names, the widths and the
   retire rule are provisional.
+- `cargo package` works: the tests' dependency on the crate itself has no `version`, so cargo
+  leaves it out of the published manifest. An `include` list keeps the workflows, hooks and
+  falsification patches out of the package, and the manifest names its documentation.
+- Examples of a table and of `Capability::delegate`, an `# Errors` section on each function that
+  returns a `Result`, and `#[must_use]` on the constructors and the accessors.
+- The documentation describes each item in an owner's terms and says that `union` widens, where it
+  said no operation did.
+- `CapabilityTable` implements `Debug`, printing its occupied slots as a map. `Rights` and
+  `Capability` implement `Hash`, and `Rights::default()` is `NONE`.
+- `Rights` prints the names of the rights it holds, as `Rights(READ | GRANT)`, in place of a
+  number, and implements `LowerHex` and `Binary`.
+- `iter` returns a named `Iter`, which reads each occupied slot once, and `&CapabilityTable`
+  implements `IntoIterator`. The name `Iter` is provisional.
+- The crate forbids `unsafe` code.
 - The `Rights` documentation gives each bit an owner. Bits 6 to 19 are the crate's for later
   rights, and bits 20 to 30 stay reserved for rights an owner may define. Nothing changes in
   behavior.
