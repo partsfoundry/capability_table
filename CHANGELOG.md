@@ -5,8 +5,9 @@ sentence beside it.
 
 ## Unreleased
 
-- The names `Key`, `Error::StaleKey` and `Iter` are ratified. The key's widths and the retire
-  rule stay provisional.
+- The names `Key`, `Error::StaleKey` and `Iter` are ratified provisionally, pending a final names
+  round before 0.1.0. Code can build on them now, and that round may still rename one before the
+  first release fixes the names. The key's widths and the retire rule stay provisional.
 
 ## 0.1.0-pre.1
 
