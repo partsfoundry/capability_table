@@ -1,6 +1,6 @@
 [package]
 name = "capability_table"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2024"
 rust-version = "1.85"
 description = "A table, sized at creation, of unforgeable capabilities with rights that only narrow, proven with Kani"
