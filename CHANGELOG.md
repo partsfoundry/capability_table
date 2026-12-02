@@ -51,6 +51,11 @@ sentence beside it.
 - The `Rights` documentation gives each bit an owner. Bits 6 to 19 are the crate's for later
   rights, and bits 20 to 30 stay reserved for rights an owner may define. Nothing changes in
   behavior.
+- The stranger test of 2026-12-01 found sixteen gaps in the README and rustdoc. The proof time,
+  the falsification output, the size at `MAXIMUM_SLOTS`, the compile-time bound of
+  `with_capacity`, the order of the key checks, the tie rule of `highest_seen` and the bits of
+  `Rights::bits` are now stated as they are. The `Display` text of `StaleKey` now reads "the key's
+  generation is not its slot's", since a key the table never made gets it too.
 
 ## BUGS
 

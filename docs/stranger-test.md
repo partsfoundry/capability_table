@@ -18,4 +18,15 @@ What a run is:
    not against the stranger.
 4. Record the date on the line below.
 
-Last run: none
+Last run: 2026-12-01
+
+Result of that run: the stranger built the crate, passed 38 unit tests and 8 documentation tests,
+built it for the three bare-metal targets, proved all fourteen Kani harnesses in about 22 minutes
+at 2.25 gigabytes of peak memory, turned one harness red with its falsification patch, checked the
+minimum Rust version, and checked 108 claims of its own against the crate, without reading any
+source file. One claim failed: a size the rustdoc of `MAXIMUM_SLOTS` gave. Kani, the targets and
+Rust 1.85 were already present, so the run did not show whether an install from the README works.
+It found sixteen gaps in the README and rustdoc, among them a proof time forty times too short and
+an error, `StaleKey`, that the docs described more narrowly than the table returns it; the change that recorded the run
+fixed fourteen and explained why two need no change. The full record is in
+[the run appendix](stranger-test-run-2026-12-01.md).

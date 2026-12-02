@@ -25,6 +25,10 @@ include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE-*"]
 # every table writes when it grows, so it is off by default and a program that reads it turns it on.
 peak = []
 
+# docs.rs documents `highest_seen` too, which a plain `cargo doc` leaves out.
+[package.metadata.docs.rs]
+all-features = true
+
 [lints.rust]
 # `cfg(kani)` is set by the Kani model checker, which proves this crate's harnesses.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
