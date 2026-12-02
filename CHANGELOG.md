@@ -3,6 +3,11 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- The names `Key`, `Error::StaleKey` and `Iter` are ratified. The key's widths and the retire
+  rule stay provisional.
+
 ## 0.1.0-pre.1
 
 - First version.

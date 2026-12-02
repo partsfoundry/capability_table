@@ -361,7 +361,8 @@ pub enum Error {
     /// key was made, and it may be empty or hold something else now; either way the key no longer
     /// reaches it. A key this table never made, with a generation the slot has not reached, gets
     /// it too. The generation is checked before the slot's contents, so a stale key to a slot that
-    /// is now empty gets this error, not [`NoSuchSlot`](Self::NoSuchSlot).
+    /// is now empty gets this error, not [`NoSuchSlot`](Self::NoSuchSlot). The name `StaleKey` is
+    /// ratified.
     StaleKey,
 }
 
@@ -391,7 +392,7 @@ impl core::error::Error for Error {}
 /// microsecond retires after about nine years. A slot named by [`CapabilityTable::insert_at`] for the first time has generation zero,
 /// so a fixed slot's first key is the index itself.
 ///
-/// The name `Key` is provisional.
+/// The name `Key` is ratified.
 ///
 /// ```
 /// use capability_table::{Capability, CapabilityTable, Error, Key, Rights};
@@ -960,7 +961,7 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
 /// [`CapabilityTable::iter`], and by a `for` loop over `&table`.
 ///
 /// It reads each occupied slot once and skips a word of 64 empty slots with one compare. The name
-/// `Iter` is provisional.
+/// `Iter` is ratified.
 pub struct Iter<'a, O, const N: usize> {
     table: &'a CapabilityTable<O, N>,
     /// The free-slot words not yet entered.
