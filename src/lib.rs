@@ -131,6 +131,11 @@ impl Rights {
 
     /// The raw bit pattern, for carrying rights across a boundary as an integer.
     /// [`from_bits_truncate`](Self::from_bits_truncate) is the inverse.
+    ///
+    /// The word holds only rights: bit 0 is [`READ`](Self::READ), bit 1 [`WRITE`](Self::WRITE),
+    /// bit 2 [`GRANT`](Self::GRANT), bit 3 [`ENUMERATE`](Self::ENUMERATE), bit 4
+    /// [`BIND`](Self::BIND) and bit 5 [`REVOKE`](Self::REVOKE). The presence marker, bit 31, is
+    /// never in it, so [`ALL`](Self::ALL) is `0x3f`.
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0.get() & !PRESENT
@@ -338,6 +343,10 @@ impl<O> Capability<O> {
 pub enum Error {
     /// **The slot is empty.** Note what this is *not*: it is not "permission denied." There is
     /// nothing there. The thing you tried to name does not exist, for you.
+    ///
+    /// A key gets it when its index is at or above the table's capacity, or when its generation
+    /// is the slot's and the slot is empty. A table checks a key in that order: the index, then
+    /// the generation, then whether the slot is full.
     NoSuchSlot,
     /// You asked to derive a capability with rights you do not hold.
     CannotWiden,
@@ -348,9 +357,11 @@ pub enum Error {
     /// **The slot asked for is already occupied.** Distinct from [`NoFreeSlot`](Self::NoFreeSlot),
     /// which says the whole table is full.
     SlotOccupied,
-    /// **The key names a slot that has been emptied since the key was made.** The slot may be
-    /// empty or hold something else now; either way the key no longer reaches it. Distinct from
-    /// [`NoSuchSlot`](Self::NoSuchSlot), which says the key never named anything here.
+    /// **The key's generation is not its slot's.** Usually the slot has been emptied since the
+    /// key was made, and it may be empty or hold something else now; either way the key no longer
+    /// reaches it. A key this table never made, with a generation the slot has not reached, gets
+    /// it too. The generation is checked before the slot's contents, so a stale key to a slot that
+    /// is now empty gets this error, not [`NoSuchSlot`](Self::NoSuchSlot).
     StaleKey,
 }
 
@@ -362,7 +373,7 @@ impl core::fmt::Display for Error {
             Error::GrantRequired => "the capability may not be passed on",
             Error::NoFreeSlot => "the table is full",
             Error::SlotOccupied => "the slot is already occupied",
-            Error::StaleKey => "the key names a slot that has been emptied since",
+            Error::StaleKey => "the key's generation is not its slot's",
         })
     }
 }
@@ -457,7 +468,9 @@ impl core::fmt::Debug for Key {
 /// 256, set from the most slots one table has been measured to hold, 39, with generous headroom:
 /// six and a half times that peak and four times the 64 slots a table was limited to before. The
 /// free-slot set is four 64-bit words at this bound, 32 bytes in every table, and a search for a
-/// free slot reads at most those four. A 256-slot table of 32-byte capabilities is 8 KiB.
+/// free slot reads at most those four. A 256-slot table of 32-byte capabilities is 10,312 bytes:
+/// 8,192 of capabilities, 2,048 of the 8-byte generation counters, and 72 of free-slot words,
+/// retired-slot words and counts.
 ///
 /// It may only grow. A table that was legal stays legal when it grows, and a lower bound would
 /// refuse a table some owner already builds. Growing it widens the free-slot set of every table by
@@ -556,6 +569,10 @@ mod storage {
         /// storage `N` holds. The capacity never changes after: a slot a holder was told it may
         /// fill stays one it may fill. Unlike `Vec::with_capacity`, the number is a limit, not a
         /// hint: the table never grows past it.
+        ///
+        /// Storage `N` above [`MAXIMUM_SLOTS`] is no `None`: a table of that type does not compile,
+        /// whether it is made with this or with [`new`](Self::new). The error names this function,
+        /// which `new` calls.
         ///
         /// ```
         /// use capability_table::CapabilityTable;
@@ -782,9 +799,12 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     ///
     /// # Errors
     ///
-    /// - [`Error::NoSuchSlot`] when the key's index is at or above the capacity, or its slot is
-    ///   empty.
-    /// - [`Error::StaleKey`] when the slot has been emptied since the key was made.
+    /// The checks run in this order, and the first that fails answers:
+    ///
+    /// - [`Error::NoSuchSlot`] when the key's index is at or above the capacity.
+    /// - [`Error::StaleKey`] when the key's generation is not the slot's: the slot has been
+    ///   emptied since the key was made, or this table never made the key.
+    /// - [`Error::NoSuchSlot`] when the slot is empty.
     pub fn get(&self, key: Key) -> Result<Capability<O>, Error> {
         let slot = self.resolve(key)?;
         self.slot(slot).ok_or(Error::NoSuchSlot)
@@ -1020,10 +1040,19 @@ fn note_peak(peak: u16, ceiling: usize) {
 
 /// **The highest occupancy any capability table has reached, and that table's capacity.**
 ///
-/// `(0, 0)` before anything has ever been inserted. One number for every instantiation linked
-/// into the binary; see `PEAK`'s BUGS. Present only with the `peak` feature, because the record
-/// is a `static` every table in the binary writes on growth, which a user who does not read it
-/// should not pay for.
+/// `(0, 0)` before anything has ever been inserted. It never falls. When a table reaches the
+/// occupancy already recorded, the larger of the two capacities is kept: a 10-slot table and then
+/// a 64-slot table at 5 slots answer `(5, 64)`, whatever the order.
+///
+/// Present only with the `peak` feature, on targets with 32-bit atomics, because the record is a
+/// `static` every table in the binary writes on growth, which a user who does not read it should
+/// not pay for.
+///
+/// # BUGS
+///
+/// - It does not say which table: it is one number for every instantiation linked into the
+///   binary, since a `static` cannot be keyed by a const generic. An owner with one table type
+///   reads it directly; a host test binary sees whichever table climbed highest.
 #[cfg(all(target_has_atomic = "32", feature = "peak"))]
 pub fn highest_seen() -> (usize, usize) {
     let packed = PEAK.load(core::sync::atomic::Ordering::Relaxed);

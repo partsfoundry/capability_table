@@ -725,6 +725,12 @@ fn an_empty_slot_is_no_larger_than_a_capability() {
     assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1608);
     // At the bound: 4,096 bytes of slots, 2,048 of counters and 70 of bookkeeping, rounded.
     assert_eq!(size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(), 6216);
+    // The figure `MAXIMUM_SLOTS` gives: 8,192 bytes of 32-byte capabilities, 2,048 of counters.
+    assert_eq!(size_of::<Capability<[u8; 28]>>(), 32);
+    assert_eq!(
+        size_of::<CapabilityTable<[u8; 28], MAXIMUM_SLOTS>>(),
+        10_312
+    );
     assert_eq!(size_of::<Key>(), 8);
 }
 

@@ -10,7 +10,8 @@ rights its holder has over the object. The table lives where its holder cannot w
 holder sees only a key, so no holder can forge a capability. A holder can only pass one on, and a
 capability passed on never carries more than its source held. The crate is `no_std`, allocates
 nothing, has no dependency and contains no `unsafe` code. The owner supplies the object type and
-the size, which is part of the type.
+the size, which is part of the type. The object type must be `Copy`, such as an index, a handle
+or a small struct of them: the table hands out copies and never lends an entry.
 
 ## What it does
 
@@ -32,14 +33,20 @@ the size, which is part of the type.
   words, so finding one reads at most four words, and a lookup by key costs one bounds check and
   one compare. `insert` takes the lowest free slot, `insert_at_or_above` the lowest at or above a
   floor, and `insert_at` a named empty slot; none overwrites a live capability. Each hands back the
-  key of the slot it filled. `derive` returns a copy of a key's capability with narrowed rights,
+  key of the slot it filled. `get` returns a copy of a key's capability, and no call borrows an
+  entry or changes one in place. `derive` returns a copy of a key's capability with narrowed rights,
   for the caller to file in this table or another. `remove` empties a key's slot and hands back
   what it held, and `remove_matching` empties every slot whose object matches and answers how
   many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys,
   and `Debug` prints them as a map from key to capability. `len` and `capacity` count the slots in
   use and the slots in all.
 - With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
-  has reached, with that table's capacity.
+  has reached, with that table's capacity. `cargo doc` shows it only with `--features peak`.
+- A key that does not reach a capability gets `NoSuchSlot` when its index is past the capacity,
+  `StaleKey` when its generation is not the slot's, and `NoSuchSlot` when the slot is empty,
+  checked in that order. A stale key to a slot that is now empty therefore gets `StaleKey`.
+- The text that `Display` and `Debug` print is for people to read, and it may change in any
+  release. Compare values, not text.
 
 ## EXAMPLES
 
@@ -154,13 +161,16 @@ Run `rustup target add` once, before the first bare-metal build. Without it, tha
 
 ### Running the proofs
 
-The proofs need Kani, which `rustup` does not install. Install it once, with network access. Run
-`cargo install --locked
-kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads a model checker. CI uses
-version 0.68.0, and another version may verify differently.
+The proofs need Kani, which `rustup` does not install. `cargo kani --version` tells whether it is
+already present and which version. To install it, once and with network access, run
+`cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads a
+model checker. CI uses version 0.68.0, and another version may verify differently.
 
-Then `cargo kani`, from the crate's directory, runs all fourteen harnesses in under half a minute on
-one development machine, most of it compiling. CI runs plain
+Then `cargo kani`, from the crate's directory, runs all fourteen harnesses one after another. It
+takes about ten minutes on a GitHub-hosted runner; a busy development machine took twenty-two
+minutes, at 2.25 gigabytes of peak memory. Two harnesses take most of it:
+`the_count_is_the_slots` about four and a half minutes and `the_free_mask_is_the_empty_slots` about
+two, both on the runner. Each of the other twelve finishes in under a minute. CI runs plain
 `cargo kani`, with no extra flags. To run one harness, give its full path and `--exact`:
 
 ```sh
@@ -175,7 +185,9 @@ A passing run prints several lines that look alarming. All of them are expected:
   never reached them.
 - Hundreds of `aborting path on assume(false)` lines. They mark paths that a harness's assumptions
   rule out.
-- A check described as unreachable code. It reports code that cannot run, and it is no failure.
+- Hundreds of checks described as `unreachable code`, some of them as `internal error: entered
+  unreachable code`. Kani reports each one as passing: it marks code that cannot run, and none
+  is a failure.
 - Source paths under `/home/runner/.rustup`, a directory that does not exist on your machine. They
   come from the toolchain Kani ships.
 
@@ -190,20 +202,24 @@ git checkout -- src
 ```
 
 The harness name is the part of the patch's file name after `verification.`. The run ends with
-`Complete - 0 successfully verified harnesses, 1 failures, 1 total.`, and the failed check names
-the assertion that the patch breaks. `git checkout -- src` reverts the patch.
+`Complete - 0 successfully verified harnesses, 1 failures, 1 total.` The failed check does not name
+the assertion. Kani reports this one inside `core::panicking`, and its description is a
+placeholder that says Kani cannot print a message formatted at run time. The opening paragraph
+of the patch names the harness it falsifies and the defect it plants. `git checkout -- src`
+reverts the patch.
 
 ## BUGS
 
-- No table holds more than `MAXIMUM_SLOTS` (256) slots, and `CapabilityTable::new` refuses a larger
-  `N` at compile time. The bound may grow and never shrinks. Every table carries all four free-slot
+- No table holds more than `MAXIMUM_SLOTS` (256) slots. A table type with a larger `N` does not
+  compile, whether it is made with `new` or `with_capacity`, and the error names `with_capacity`. The bound may grow and never shrinks. Every table carries all four free-slot
   words, 32 bytes, whatever its size.
 - The storage is `N` slots whatever the size, so a table created smaller than `N` still occupies all
   `N`. Each slot also carries an 8-byte generation counter, so a table of 256 slots of 8-byte
   objects takes 6,216 bytes.
 - The table retires a slot whose counter has passed its last value, 2^48 - 1: no door fills it again,
   and `capacity` still counts it. A slot reused once every microsecond retires after about nine
-  years. The counter width and this rule are provisional.
+  years. The counter width and this rule are provisional. No public call sets a slot's counter, so
+  a program cannot reach retirement from outside; the crate's own tests and proofs check it.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
 - `highest_seen` is one value for the whole program, across every table of every size, which suits
   a program with one table type and surprises a library. It is behind the `peak` feature, off by default, and exists only
