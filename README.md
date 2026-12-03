@@ -126,7 +126,8 @@ includes every state of every table of up to three slots, and every slot index.
   no bit at or above the size, and no slot at or above the size is ever filled, after every
   mutator.
 - `the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor`: after any operation
-  `highest_len` is the larger of what it was and `len`, so it never falls, and `insert_at_or_above` never lands below its floor.
+  `highest_len` is the larger of what it was and `len`, so it never falls, and
+  `insert_at_or_above` never lands below its floor.
 - `a_removed_capability_stays_removed`: once `remove` succeeds, the slot is empty, and `get` and a
   second `remove` both refuse its key.
 - `a_removed_key_is_refused`: once `remove` succeeds, `get`, `remove` and `derive` answer
@@ -143,8 +144,7 @@ includes every state of every table of up to three slots, and every slot index.
 - `split_never_widens_rights`: `mint_child` gives the child exactly the parent's rights.
 
 Each harness has a patch in `falsifications/` that breaks the property it proves, and the proof
-fails on the patched code. Two things lie outside the proofs:
-tables past 67 slots and slots occupied outside the two windows, such as a full first word that
+fails on the patched code. Two things lie outside the proofs: tables past 67 slots and slots occupied outside the two windows, such as a full first word that
 sends a plain `insert` into the second; the unit tests cover both up to `MAXIMUM_SLOTS`.
 
 ## Building and testing
