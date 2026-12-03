@@ -41,8 +41,8 @@ or a small struct of them: the table hands out copies and never lends an entry.
   many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys,
   and `Debug` prints them as a map from key to capability. `len` and `capacity` count the slots in
   use and the slots in all.
-- With the `peak` feature, `highest_seen` answers the highest occupancy any table in the program
-  has reached, with that table's capacity. `cargo doc` shows it only with `--features peak`.
+- `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
+  table answers for itself; a program that wants one number for all its tables keeps its own.
 - A key that does not reach a capability gets `NoSuchSlot` when its index is past the capacity,
   `StaleKey` when its generation is not the slot's, and `NoSuchSlot` when the slot is empty,
   checked in that order. A stale key to a slot that is now empty therefore gets `StaleKey`.
@@ -125,8 +125,9 @@ includes every state of every table of up to three slots, and every slot index.
 - `the_free_mask_is_the_empty_slots`: the free-slot words are exactly the set of empty slots, hold
   no bit at or above the size, and no slot at or above the size is ever filled, after every
   mutator.
-- `the_peak_never_falls_and_a_floor_insert_stays_above_its_floor`: no operation lowers a table's
-  high-water mark, and `insert_at_or_above` never lands below its floor.
+- `the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor`: after any operation
+  `highest_len` is the larger of what it was and `len`, so it never falls, and
+  `insert_at_or_above` never lands below its floor.
 - `a_removed_capability_stays_removed`: once `remove` succeeds, the slot is empty, and `get` and a
   second `remove` both refuse its key.
 - `a_removed_key_is_refused`: once `remove` succeeds, `get`, `remove` and `derive` answer
@@ -143,10 +144,8 @@ includes every state of every table of up to three slots, and every slot index.
 - `split_never_widens_rights`: `mint_child` gives the child exactly the parent's rights.
 
 Each harness has a patch in `falsifications/` that breaks the property it proves, and the proof
-fails on the patched code. Three things lie outside the proofs. Two are
-tables past 67 slots and slots occupied outside the two windows, such as a full first word that
-sends a plain `insert` into the second; the unit tests cover both up to `MAXIMUM_SLOTS`. The third
-is `highest_seen`, which is one value shared by every table.
+fails on the patched code. Two things lie outside the proofs: tables past 67 slots and slots occupied outside the two windows, such as a full first word that
+sends a plain `insert` into the second; the unit tests cover both up to `MAXIMUM_SLOTS`.
 
 ## Building and testing
 
@@ -222,9 +221,6 @@ reverts the patch.
   years. The counter width and this rule are provisional. No public call sets a slot's counter, so
   a program cannot reach retirement from outside; the crate's own tests and proofs check it.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
-- `highest_seen` is one value for the whole program, across every table of every size, which suits
-  a program with one table type and surprises a library. It is behind the `peak` feature, off by default, and exists only
-  on targets with 32-bit atomics.
 
 ## Minimum Rust version
 

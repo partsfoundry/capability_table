@@ -1,4 +1,4 @@
-Falsifies `capability_table::the_peak_never_falls_and_a_floor_insert_stays_above_its_floor`.
+Falsifies `capability_table::the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor`.
 
 The defect: `first_free_from` shifts its mask the wrong way, so the lowest free slot "at or above
 the floor" is the lowest free slot below the end of the floor's complement, and a floor insert can

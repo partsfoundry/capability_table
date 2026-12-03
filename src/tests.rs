@@ -296,29 +296,6 @@ fn rights_arithmetic() {
     assert_eq!(Rights::ALL.intersection(Rights::READ), Rights::READ);
 }
 
-/// **Both halves of the packed high-water word, read exactly rather than as a floor.**
-///
-/// `PEAK` is shared by every table in this binary, so a floor cannot pin either half: `>>` for
-/// `<<` in the peak half and `&` for `|` or `^` in the ceiling half survived one. Exactness holds because
-/// `fetch_max` only raises and no table in this binary can exceed `MAXIMUM_SLOTS` of
-/// `MAXIMUM_SLOTS` (the bound test ties it, writing the same word).
-#[test]
-fn the_high_water_word_reports_the_occupancy_and_the_capacity_that_set_it() {
-    let capability = Capability::new(Object::PageFrame(3), Rights::READ);
-    // Full at the most a table may have.
-    let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
-    for _ in 0..MAXIMUM_SLOTS {
-        cs.insert(capability)
-            .expect("a table of the bound holds the bound");
-    }
-
-    assert_eq!(
-        highest_seen(),
-        (MAXIMUM_SLOTS, MAXIMUM_SLOTS),
-        "no table in this test binary can exceed the bound, so this record is the one standing"
-    );
-}
-
 /// **The free-slot word at its edge, and first-free after a hole.** Sixty-four slots is the
 /// case where every bit of the `u64` is a slot, so "all free" is `u64::MAX` and "full" is zero
 /// with no bits above `N` to mistake for room. A hole punched in the middle must be the next
@@ -461,59 +438,36 @@ fn insert_at_fills_exactly_the_named_slot() {
 /// `insert_at_or_above`), because each has its own call to the private growth path and a
 /// missed one would be invisible: the number would simply be a little too low, forever.
 #[test]
-fn the_peak_records_what_was_reached_and_never_what_is_left() {
+fn highest_len_records_what_was_reached_and_never_what_is_left() {
     let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    assert_eq!((cs.len(), cs.peak()), (0, 0));
+    assert_eq!((cs.len(), cs.highest_len()), (0, 0));
 
     assert_eq!(cs.insert(capability), Ok(fresh(0)));
     assert_eq!(cs.insert_at(2, capability), Ok(fresh(2)));
     assert_eq!(cs.insert_at_or_above(3, capability), Ok(fresh(3)));
-    assert_eq!((cs.len(), cs.peak()), (3, 3));
+    assert_eq!((cs.len(), cs.highest_len()), (3, 3));
 
     // A refused occupant is not growth.
     assert_eq!(cs.insert_at(3, capability), Err(Error::SlotOccupied));
-    assert_eq!((cs.len(), cs.peak()), (3, 3));
+    assert_eq!((cs.len(), cs.highest_len()), (3, 3));
 
     // And emptying it does not lower the mark.
     cs.remove(fresh(0)).expect("slot 0 is occupied");
     cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
-    assert_eq!((cs.len(), cs.peak()), (0, 3));
+    assert_eq!((cs.len(), cs.highest_len()), (0, 3));
 
     // Refusals leave the count alone. Both of `insert_at`'s, and `remove`'s.
     assert!(cs.insert_at(9, capability).is_err());
     assert!(cs.remove(fresh(1)).is_err());
-    assert_eq!((cs.len(), cs.peak()), (0, 3));
+    assert_eq!((cs.len(), cs.highest_len()), (0, 3));
 
     // A full table refuses, and the mark is the capacity rather than one past it.
     let mut full: CapabilityTable<Object, 2> = CapabilityTable::new();
     assert!(full.insert(capability).is_ok());
     assert!(full.insert(capability).is_ok());
     assert_eq!(full.insert(capability).err(), Some(Error::NoFreeSlot));
-    assert_eq!((full.len(), full.peak()), (2, 2));
-}
-
-/// The global is a convenience over the per-table mark and must never read *below* it, which is
-/// the only property a reader relies on: a program that prints the global would understate its
-/// own peak if this were ever false. It is a floor rather than an equality because the static is shared
-/// by every instantiation in the binary, including the other tests in this module.
-#[test]
-fn the_global_high_water_mark_is_never_below_a_table_that_reached_it() {
-    let capability = Capability::new(Object::PageFrame(2), Rights::WRITE);
-    let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
-    for _ in 0..5 {
-        cs.insert(capability).expect("eight slots hold five");
-    }
-    let (peak, ceiling) = highest_seen();
-    assert!(
-        peak >= cs.peak(),
-        "the global said {peak} while a table had reached {}",
-        cs.peak()
-    );
-    assert!(
-        ceiling > 0,
-        "a recorded peak carries the table it came from"
-    );
+    assert_eq!((full.len(), full.highest_len()), (2, 2));
 }
 
 /// **The high 48 bits of a key are its generation, never more index.** A key whose index matches an

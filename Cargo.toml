@@ -1,6 +1,6 @@
 [package]
 name = "capability_table"
-version = "0.1.0-pre.1"
+version = "0.1.0-pre.2"
 edition = "2024"
 rust-version = "1.85"
 description = "A table, sized at creation, of unforgeable capabilities with rights that only narrow, proven with Kani"
@@ -20,15 +20,6 @@ include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE-*"]
 # by its key, so it cannot forge one, and every copy it makes holds no more rights than its
 # source.
 
-[features]
-# `highest_seen`, the largest occupancy any table in the binary has reached. It is a `static` that
-# every table writes when it grows, so it is off by default and a program that reads it turns it on.
-peak = []
-
-# docs.rs documents `highest_seen` too, which a plain `cargo doc` leaves out.
-[package.metadata.docs.rs]
-all-features = true
-
 [lints.rust]
 # `cfg(kani)` is set by the Kani model checker, which proves this crate's harnesses.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
@@ -45,10 +36,3 @@ manual_let_else = "warn"
 doc_markdown = "warn"
 
 [dependencies]
-
-[dev-dependencies]
-# The crate's own tests turn `peak` on, so `cargo test` and a mutation run reach `highest_seen`;
-# a program that depends on the crate still gets it only by asking. The entry has no `version`, so
-# `cargo package` leaves it out of the published manifest instead of looking for this crate on
-# crates.io.
-capability_table = { path = ".", features = ["peak"] }
