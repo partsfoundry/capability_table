@@ -533,7 +533,7 @@ mod storage {
         /// The largest `used` this table has ever held. **Never decreases**, which is the whole
         /// point: the number a program reports is what it *reached*, not what it happens to be
         /// holding when somebody looks. [`highest_len`](Self::highest_len) answers it.
-        highest_len: u16,
+        peak: u16,
     }
 
     /// The free-slot word `word` of a table of `size` slots with every slot empty: the bits of
@@ -610,7 +610,7 @@ mod storage {
                 // At most `N`, which the assertion bounds by `MAXIMUM_SLOTS`, which fits a `u16`.
                 size_slots: capacity as u16,
                 used: 0,
-                highest_len: 0,
+                peak: 0,
             })
         }
 
@@ -721,8 +721,8 @@ mod storage {
             // (`the_count_is_the_slots` proves it), this slot was empty, so the result is at most
             // the size, which `MAXIMUM_SLOTS` bounds below `u16::MAX`.
             self.used = self.used.wrapping_add(1);
-            if self.used > self.highest_len {
-                self.highest_len = self.used;
+            if self.used > self.peak {
+                self.peak = self.used;
             }
         }
 
@@ -731,7 +731,7 @@ mod storage {
         /// every key made before stops matching, sets the slot's free bit and counts the loss.
         /// When the counter passes its last value, 2^48 - 1, the slot is retired instead of freed: a
         /// key from its first generation would otherwise match once the counter came round.
-        /// `highest_len` is untouched: a mark that fell when the table drained would report what a
+        /// `peak` is untouched: a mark that fell when the table drained would report what a
         /// program holds, not what it reached.
         pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
             let capability = self.slots.get_mut(slot)?.take()?;
@@ -767,7 +767,7 @@ mod storage {
         /// ```
         #[must_use]
         pub fn highest_len(&self) -> usize {
-            self.highest_len as usize
+            self.peak as usize
         }
     }
 }
