@@ -5,5 +5,4 @@
 
 src/lib.rs:148 # every caller passes a word with the marker bit clear, so `^` sets it as `|` does
 src/lib.rs:99 # `1 << 0` and `1 >> 0` are both 1, so READ keeps its bit
-src/lib.rs:725 # `>=` also stores and reports a peak equal to the old one, which changes neither the field nor the shared maximum
-src/lib.rs:1034 # the peak sits in the high half and the ceiling in the low half, so `|` and `^` pack the same word
+src/lib.rs:724 # `>=` also stores a mark equal to the old one, which changes nothing

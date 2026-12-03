@@ -501,8 +501,6 @@ pub use storage::CapabilityTable;
 /// cannot forget the bookkeeping. The harnesses `the_free_mask_is_the_empty_slots` and
 /// `the_count_is_the_slots` check the two doors against the array.
 mod storage {
-    #[cfg(all(target_has_atomic = "32", feature = "peak"))]
-    use super::note_peak;
     use super::{Capability, Error, FREE_WORDS, Key, MAXIMUM_GENERATION, MAXIMUM_SLOTS, WORD_BITS};
 
     /// A capability table: a flat array of capabilities, each slot an object and its rights,
@@ -534,8 +532,8 @@ mod storage {
         used: u16,
         /// The largest `used` this table has ever held. **Never decreases**, which is the whole
         /// point: the number a program reports is what it *reached*, not what it happens to be
-        /// holding when somebody looks. `highest_seen`, behind the `peak` feature, reports it.
-        peak: u16,
+        /// holding when somebody looks. [`highest_len`](Self::highest_len) answers it.
+        highest_len: u16,
     }
 
     /// The free-slot word `word` of a table of `size` slots with every slot empty: the bits of
@@ -612,7 +610,7 @@ mod storage {
                 // At most `N`, which the assertion bounds by `MAXIMUM_SLOTS`, which fits a `u16`.
                 size_slots: capacity as u16,
                 used: 0,
-                peak: 0,
+                highest_len: 0,
             })
         }
 
@@ -723,10 +721,8 @@ mod storage {
             // (`the_count_is_the_slots` proves it), this slot was empty, so the result is at most
             // the size, which `MAXIMUM_SLOTS` bounds below `u16::MAX`.
             self.used = self.used.wrapping_add(1);
-            if self.used > self.peak {
-                self.peak = self.used;
-                #[cfg(all(target_has_atomic = "32", feature = "peak"))]
-                note_peak(self.peak, self.size_slots as usize);
+            if self.used > self.highest_len {
+                self.highest_len = self.used;
             }
         }
 
@@ -734,8 +730,9 @@ mod storage {
         /// range or already empty, and then nothing changes. Advances the slot's generation, so
         /// every key made before stops matching, sets the slot's free bit and counts the loss.
         /// When the counter passes its last value, 2^48 - 1, the slot is retired instead of freed: a
-        /// key from its first generation would otherwise match once the counter came round. `peak` is untouched: a mark that fell when
-        /// the table drained would report what a program holds, not what it reached.
+        /// key from its first generation would otherwise match once the counter came round.
+        /// `highest_len` is untouched: a mark that fell when the table drained would report what a
+        /// program holds, not what it reached.
         pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
             let capability = self.slots.get_mut(slot)?.take()?;
             let generation = self.generations[slot].wrapping_add(1);
@@ -756,11 +753,21 @@ mod storage {
             self.used as usize
         }
 
-        /// The most slots this table has ever held at once, for the proofs and the tests. A
-        /// program reads the mark through `highest_seen`, behind the `peak` feature.
-        #[cfg_attr(not(any(test, kani)), allow(dead_code))]
-        pub(super) fn peak(&self) -> usize {
-            self.peak as usize
+        /// **The most slots this table has ever had occupied at once.** It never falls: removing a
+        /// capability lowers [`len`](Self::len) and leaves this alone, so it answers how close the
+        /// table has come to its capacity.
+        ///
+        /// ```
+        /// use capability_table::{Capability, CapabilityTable, Rights};
+        ///
+        /// let mut table: CapabilityTable<u32, 16> = CapabilityTable::new();
+        /// let key = table.insert(Capability::new(7, Rights::READ)).unwrap();
+        /// table.remove(key).unwrap();
+        /// assert_eq!((table.len(), table.highest_len()), (0, 1));
+        /// ```
+        #[must_use]
+        pub fn highest_len(&self) -> usize {
+            self.highest_len as usize
         }
     }
 }
@@ -1013,53 +1020,6 @@ impl<O: Copy + core::fmt::Debug, const N: usize> core::fmt::Debug for Capability
     }
 }
 
-/// **The high-water mark across every capability table in this binary, and the ceiling it was
-/// measured against**, kept only with the `peak` feature. Packed as `peak << 16 | ceiling` so a
-/// reader gets a pair true at one instant.
-///
-/// A reader sees the mark move without walking every table under a lock. [`note_peak`] saturates.
-///
-/// # BUGS
-/// - It does not say which table: a `static` cannot be keyed by a const generic. An owner with one
-///   instantiation reads the mark directly; a host test binary sees whichever climbed highest, and
-///   `ceiling` tells which.
-#[cfg(all(target_has_atomic = "32", feature = "peak"))]
-static PEAK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
-/// Raise [`PEAK`] if `peak` beats what is recorded. Called from [`CapabilityTable`]'s one private
-/// growth path, so it cannot be forgotten.
-#[cfg(all(target_has_atomic = "32", feature = "peak"))]
-fn note_peak(peak: u16, ceiling: usize) {
-    use core::sync::atomic::Ordering;
-    let ceiling = core::cmp::min(ceiling, u16::MAX as usize) as u32;
-    let packed = ((peak as u32) << 16) | ceiling;
-    // `fetch_max` rather than a compare-exchange loop: the packed word puts the peak in the high
-    // half, so numeric max IS max-by-peak, and the ceiling that rides along is the one belonging to
-    // the table that set the record.
-    PEAK.fetch_max(packed, Ordering::Relaxed);
-}
-
-/// **The highest occupancy any capability table has reached, and that table's capacity.**
-///
-/// `(0, 0)` before anything has ever been inserted. It never falls. When a table reaches the
-/// occupancy already recorded, the larger of the two capacities is kept: a 10-slot table and then
-/// a 64-slot table at 5 slots answer `(5, 64)`, whatever the order.
-///
-/// Present only with the `peak` feature, on targets with 32-bit atomics, because the record is a
-/// `static` every table in the binary writes on growth, which a user who does not read it should
-/// not pay for.
-///
-/// # BUGS
-///
-/// - It does not say which table: it is one number for every instantiation linked into the
-///   binary, since a `static` cannot be keyed by a const generic. An owner with one table type
-///   reads it directly; a host test binary sees whichever table climbed highest.
-#[cfg(all(target_has_atomic = "32", feature = "peak"))]
-pub fn highest_seen() -> (usize, usize) {
-    let packed = PEAK.load(core::sync::atomic::Ordering::Relaxed);
-    ((packed >> 16) as usize, (packed & 0xffff) as usize)
-}
-
 /// Machine-checked proofs of the capability model.
 ///
 /// Each harness proves its property for every input, symbolically: `derive_never_widens_rights`
@@ -1264,7 +1224,7 @@ mod verification {
         );
 
         // And the mark never fell while all that was happening, which is what makes it a mark.
-        assert!(cs.peak() >= cs.len());
+        assert!(cs.highest_len() >= cs.len());
     }
 
     /// Falsification: replayable `falsifications/verification.the_free_mask_is_the_empty_slots.patch`
@@ -1324,21 +1284,21 @@ mod verification {
         assert_eq!(cs.size(), size, "the size changed");
     }
 
-    /// Falsification: replayable `falsifications/verification.the_peak_never_falls_and_a_floor_insert_stays_above_its_floor.patch`
-    /// **The high-water mark never falls across any operation, and a floor insert never lands
-    /// below its floor.** One symbolic operation of any kind, applied to a symbolic table. The
+    /// Falsification: replayable `falsifications/verification.the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor.patch`
+    /// **The high-water mark is the larger of what it was and the new `len` after any operation, so
+    /// it never falls, and a floor insert never lands below its floor.** One symbolic operation of any kind, applied to a symbolic table. The
     /// bound: every size up to [`PROOF_STORAGE`], assumed below. `#[kani::unwind(5)]`, by
     /// `the_count_is_the_slots`'s argument: a word holds at most the window's three occupied bits,
     /// and the four free-slot words are the longest loop.
     ///
     #[kani::proof]
     #[kani::unwind(5)]
-    fn the_peak_never_falls_and_a_floor_insert_stays_above_its_floor() {
+    fn the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor() {
         let capability = Capability::new(kani::any(), Rights::from_word(kani::any()));
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
-        let before = cs.peak();
+        let before = cs.highest_len();
         let floor: u64 = kani::any();
         let wanted: u8 = kani::any();
         let operation: u8 = kani::any();
@@ -1351,7 +1311,11 @@ mod verification {
             3 => drop(cs.insert_at(kani::any(), capability)),
             _ => drop(cs.remove_matching(|o| *o == wanted)),
         }
-        assert!(cs.peak() >= before, "the mark fell");
+        assert_eq!(
+            cs.highest_len(),
+            before.max(cs.len()),
+            "the mark is not the most slots ever occupied"
+        );
         if let Some(key) = landed {
             assert!(
                 key.index() as u64 >= floor,
