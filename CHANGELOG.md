@@ -10,9 +10,7 @@ sentence beside it.
 - `CapabilityTable::highest_len` answers the most slots a table has ever had occupied, with no
   feature to turn on. It replaces `highest_seen`, one number for every table in the binary, and the
   `peak` feature, which are gone: a program that wants one number for all its tables keeps its own.
-- The names `Key`, `Error::StaleKey` and `Iter` are ratified provisionally, pending a final names
-  round before 0.1.0. Code can build on them now, and that round may still rename one before the
-  first release fixes the names. The key's widths and the retire rule stay provisional.
+- The key's widths and the retire rule stay provisional.
 
 ## 0.1.0-pre.1
 
