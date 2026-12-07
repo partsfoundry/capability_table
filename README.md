@@ -26,8 +26,7 @@ or a small struct of them: the table hands out copies and never lends an entry.
 - `Key` names one slot at one generation: the slot's index in the low 16 bits, and in the high 48
   bits a counter that every removal from the slot advances. The table answers `StaleKey` to a
   key kept past its capability's removal, even after the slot holds something new. `Key::from_bits` and
-  `Key::bits` carry a key across a boundary as a 64-bit word. The names `Key` and `StaleKey` are
-  ratified provisionally, pending a final names round before 0.1.0.
+  `Key::bits` carry a key across a boundary as a 64-bit word.
 - `CapabilityTable<O, N>` has storage for `N` capabilities (at most `MAXIMUM_SLOTS`, 256) and a
   capacity chosen at creation: `new` takes all `N`, and `with_capacity` takes fewer. The capacity
   never changes, and no slot at or above it is ever filled. The free slots are a set of four 64-bit
