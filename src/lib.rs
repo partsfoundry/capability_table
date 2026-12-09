@@ -287,7 +287,7 @@ impl<O> Capability<O> {
     }
 }
 
-impl<O: Copy> Capability<O> {
+impl<O: Clone> Capability<O> {
     /// **Pass this capability on with `rights`, or refuse.** The one delegation rule: the holder
     /// must hold [`Rights::GRANT`], and the copy may only narrow. The copy names the same object.
     /// [`CapabilityTable::derive`] applies it to a slot, so the rule has one body.
@@ -319,7 +319,7 @@ impl<O: Copy> Capability<O> {
         if !rights.is_subset(self.rights) {
             return Err(Error::CannotWiden);
         }
-        Ok(Capability::new(self.object, rights))
+        Ok(Capability::new(self.object.clone(), rights))
     }
 }
 
@@ -546,7 +546,7 @@ mod storage {
         }
     }
 
-    impl<O: Copy, const N: usize> CapabilityTable<O, N> {
+    impl<O, const N: usize> CapabilityTable<O, N> {
         /// The free-slot words a table of this storage reads: enough for `N` slots, which
         /// [`with_capacity`](Self::with_capacity) bounds by [`MAXIMUM_SLOTS`].
         pub(super) const WORDS: usize = N.div_ceil(WORD_BITS);
@@ -555,10 +555,7 @@ mod storage {
         /// something. The table has all `N` slots.
         #[must_use]
         pub const fn new() -> Self {
-            match Self::with_capacity(N) {
-                Some(table) => table,
-                None => unreachable!(),
-            }
+            Self::sized(N)
         }
 
         /// **An empty table of `capacity` slots**, or `None` when `capacity` is more than the
@@ -567,8 +564,8 @@ mod storage {
         /// hint: the table never grows past it.
         ///
         /// Storage `N` above [`MAXIMUM_SLOTS`] is no `None`: a table of that type does not compile,
-        /// whether it is made with this or with [`new`](Self::new). The error names this function,
-        /// which `new` calls.
+        /// whether it is made with this or with [`new`](Self::new). The error names the private
+        /// constructor both of them call.
         ///
         /// ```
         /// use capability_table::CapabilityTable;
@@ -579,6 +576,15 @@ mod storage {
         /// ```
         #[must_use]
         pub const fn with_capacity(capacity: usize) -> Option<Self> {
+            if capacity > N {
+                return None;
+            }
+            Some(Self::sized(capacity))
+        }
+
+        /// The table of `capacity` slots, at most `N`, built without a destructor in sight so
+        /// that `const fn` can return it whatever the object type.
+        const fn sized(capacity: usize) -> Self {
             // The compile-time wall `MAXIMUM_SLOTS` describes, evaluated for each `N` that is
             // instantiated: the one constructor refuses storage the free-slot set cannot cover.
             const {
@@ -586,9 +592,6 @@ mod storage {
                     N <= MAXIMUM_SLOTS,
                     "a capability table has at most MAXIMUM_SLOTS slots"
                 );
-            }
-            if capacity > N {
-                return None;
             }
             // One entry per word, written out: a `const fn` has no `for`, and a hand-advanced
             // counter is a loop nothing bounds. The array's type is `[u64; FREE_WORDS]`, so a
@@ -599,7 +602,7 @@ mod storage {
                 all_free_word(capacity, 2),
                 all_free_word(capacity, 3),
             ];
-            Some(CapabilityTable {
+            CapabilityTable {
                 slots: [const { None }; N],
                 free,
                 generations: [0; N],
@@ -608,7 +611,7 @@ mod storage {
                 size_slots: capacity as u16,
                 used: 0,
                 peak: 0,
-            })
+            }
         }
 
         /// How many slots the table has, set when it was made. [`capacity`] is the public door.
@@ -621,8 +624,8 @@ mod storage {
         /// The capability in `slot`, or `None` for an empty or out-of-range one. A slot at or above
         /// the size is empty, which every caller of [`fill`](Self::fill) keeps true, so the array's
         /// bound is the only check.
-        pub(super) fn slot(&self, slot: usize) -> Option<Capability<O>> {
-            self.slots.get(slot).copied().flatten()
+        pub(super) fn slot(&self, slot: usize) -> Option<&Capability<O>> {
+            self.slots.get(slot)?.as_ref()
         }
 
         /// The lowest-numbered empty slot, or `None` when the table is full. One count of trailing
@@ -769,7 +772,7 @@ mod storage {
     }
 }
 
-impl<O: Copy, const N: usize> Default for CapabilityTable<O, N> {
+impl<O, const N: usize> Default for CapabilityTable<O, N> {
     fn default() -> Self {
         Self::new()
     }
@@ -785,7 +788,7 @@ fn set_bits(mut word: u64) -> impl Iterator<Item = usize> {
     })
 }
 
-impl<O: Copy, const N: usize> CapabilityTable<O, N> {
+impl<O, const N: usize> CapabilityTable<O, N> {
     /// How many slots the table has, occupied or not: chosen when it was made, by
     /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
     /// [`len`](Self::len) counts the occupied ones.
@@ -810,7 +813,7 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// - [`Error::StaleKey`] when the key's generation is not the slot's: the slot has been
     ///   emptied since the key was made, or this table never made the key.
     /// - [`Error::NoSuchSlot`] when the slot is empty.
-    pub fn get(&self, key: Key) -> Result<Capability<O>, Error> {
+    pub fn get(&self, key: Key) -> Result<&Capability<O>, Error> {
         let slot = self.resolve(key)?;
         self.slot(slot).ok_or(Error::NoSuchSlot)
     }
@@ -894,7 +897,10 @@ impl<O: Copy, const N: usize> CapabilityTable<O, N> {
     /// - [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them.
     /// - [`Error::GrantRequired`] and [`Error::CannotWiden`] as [`Capability::delegate`] answers
     ///   them.
-    pub fn derive(&self, from: Key, rights: Rights) -> Result<Capability<O>, Error> {
+    pub fn derive(&self, from: Key, rights: Rights) -> Result<Capability<O>, Error>
+    where
+        O: Clone,
+    {
         self.get(from)?.delegate(rights)
     }
 
@@ -977,8 +983,8 @@ pub struct Iter<'a, O, const N: usize> {
     left: core::ops::Range<u32>,
 }
 
-impl<O: Copy, const N: usize> Iterator for Iter<'_, O, N> {
-    type Item = (Key, Capability<O>);
+impl<'a, O, const N: usize> Iterator for Iter<'a, O, N> {
+    type Item = (Key, &'a Capability<O>);
 
     fn next(&mut self) -> Option<Self::Item> {
         // Both ranges are counted, not computed, so the walk ends whatever the words hold.
@@ -998,10 +1004,10 @@ impl<O: Copy, const N: usize> Iterator for Iter<'_, O, N> {
     }
 }
 
-impl<O: Copy, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
+impl<O, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
 
-impl<'a, O: Copy, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
-    type Item = (Key, Capability<O>);
+impl<'a, O, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
+    type Item = (Key, &'a Capability<O>);
     type IntoIter = Iter<'a, O, N>;
 
     fn into_iter(self) -> Iter<'a, O, N> {
@@ -1009,7 +1015,7 @@ impl<'a, O: Copy, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
     }
 }
 
-impl<O: Copy + core::fmt::Debug, const N: usize> core::fmt::Debug for CapabilityTable<O, N> {
+impl<O: core::fmt::Debug, const N: usize> core::fmt::Debug for CapabilityTable<O, N> {
     /// The occupied slots as a map from key to capability, lowest slot first.
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.debug_map().entries(self.iter()).finish()
@@ -1390,7 +1396,7 @@ mod verification {
             assert_eq!(cs.derive(old, Rights::NONE).err(), Some(Error::StaleKey));
             if let Ok(new) = refill {
                 assert_ne!(new, old, "the refill handed back the old key");
-                assert_eq!(cs.get(new), Ok(capability));
+                assert_eq!(cs.get(new), Ok(&capability));
             }
         }
     }
@@ -1410,9 +1416,9 @@ mod verification {
         kani::assume(other < PROOF_STORAGE);
         kani::assume(victim.index() != other);
 
-        let before = (cs.slot(other), cs.key(other));
+        let before = (cs.slot(other).cloned(), cs.key(other));
         let _ = cs.remove(victim);
-        assert_eq!((cs.slot(other), cs.key(other)), before);
+        assert_eq!((cs.slot(other).cloned(), cs.key(other)), before);
     }
 
     /// Falsification: replayable `falsifications/verification.derive_never_widens_rights.patch`

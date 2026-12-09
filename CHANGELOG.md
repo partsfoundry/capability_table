@@ -5,6 +5,15 @@ sentence beside it.
 
 ## Unreleased
 
+## 0.1.0-pre.3
+
+- `CapabilityTable::get` returns `Result<&Capability<O>, Error>`, and the iterator (and a `for`
+  loop over `&table`) yields `(Key, &Capability<O>)`. A table lends its entries and no longer
+  copies them out, so the object type need not be `Copy`.
+- `Capability::delegate` and `CapabilityTable::derive` take `O: Clone`, because they copy the
+  object into the new capability. No other operation bounds the object type.
+- No `get_mut`: a capability in a table is never changed in place.
+
 ## 0.1.0-pre.2
 
 - `CapabilityTable::highest_len` answers the most slots a table has ever had occupied, with no
