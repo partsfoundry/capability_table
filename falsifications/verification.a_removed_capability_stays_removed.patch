@@ -1,8 +1,8 @@
 Falsifies `capability_table::a_removed_capability_stays_removed`.
 
-The defect: `remove` hands back the capability without clearing the slot: it copies
-it out with `slot` instead of taking it with `empty`. It still refuses an empty or
-out-of-range slot and a stale key, and still returns the right capability, so it
+The defect: `remove` hands back the capability without clearing the slot: it clones
+it out with `slot` (the patch adds an `O: Clone` bound for that) instead of taking it with
+`empty`. It still refuses an empty or out-of-range slot and a stale key, and still returns the right capability, so it
 looks like a removal from the outside and every error-path test still passes; what
 it no longer does is consume. A single-use capability is exactly this operation, so
 with this defect a capability meant to be used once survives its own use and can be
@@ -14,14 +14,21 @@ two `get`/`remove` lines below it state the same break through the accessors and
 are not reached, because the first panics.
 
 diff --git a/src/lib.rs b/src/lib.rs
+index 25cb379..82194f1 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -752,7 +752,7 @@
+@@ -926,9 +926,12 @@ impl<O, const N: usize> CapabilityTable<O, N> {
+     /// [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them. Nothing
+     /// changes.
      #[doc(alias = "delete")]
-     pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
+-    pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
++    pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error>
++    where
++        O: Clone,
++    {
          let slot = self.resolve(key)?;
 -        self.empty(slot).ok_or(Error::NoSuchSlot)
-+        self.slot(slot).ok_or(Error::NoSuchSlot)
++        self.slot(slot).cloned().ok_or(Error::NoSuchSlot)
      }
  
      /// **The occupied slots, lowest first, as `(key, capability)`**: a read-only walk that costs a

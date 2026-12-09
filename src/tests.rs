@@ -881,3 +881,14 @@ fn an_object_that_is_only_clone_is_lent_and_cloned() {
     assert_eq!(cs.iter().next(), Some((key, lent)));
     assert_eq!(cs.remove(key).unwrap().object(), &Named("console"));
 }
+
+/// **A capacity equal to the storage is allowed, one more is refused.** The boundary of
+/// `with_capacity`, which `new` also takes.
+#[test]
+fn with_capacity_takes_the_whole_storage_and_no_more() {
+    let full = CapabilityTable::<Object, 8>::with_capacity(8).unwrap();
+    assert_eq!(full.capacity(), 8);
+    assert!(CapabilityTable::<Object, 8>::with_capacity(9).is_none());
+    let none = CapabilityTable::<Object, 0>::with_capacity(0).unwrap();
+    assert_eq!(none.capacity(), 0);
+}
