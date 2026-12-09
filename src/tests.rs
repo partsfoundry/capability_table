@@ -213,8 +213,8 @@ fn iter_walks_the_occupied_slots_in_order() {
     cs.insert_at(63, capability(6)).unwrap();
     cs.remove(fresh(40)).unwrap();
     let mut walk = cs.iter();
-    assert_eq!(walk.next(), Some((fresh(3), capability(1))));
-    assert_eq!(walk.next(), Some((fresh(63), capability(6))));
+    assert_eq!(walk.next(), Some((fresh(3), &capability(1))));
+    assert_eq!(walk.next(), Some((fresh(63), &capability(6))));
     assert_eq!(walk.next(), None);
     for (slot, held) in cs.iter() {
         assert_eq!(cs.get(slot), Ok(held));
@@ -241,7 +241,7 @@ fn the_walk_crosses_empty_words_and_stays_ended() {
     }
     let mut walk = cs.iter();
     for slot in [0, 63, 64, 255] {
-        assert_eq!(walk.next(), Some((fresh(slot), capability(slot))));
+        assert_eq!(walk.next(), Some((fresh(slot), &capability(slot))));
     }
     assert_eq!(walk.next(), None);
     assert_eq!(walk.next(), None);
@@ -250,7 +250,7 @@ fn the_walk_crosses_empty_words_and_stays_ended() {
     last.insert_at(200, capability(1)).unwrap();
     assert_eq!(
         last.iter().collect::<std::vec::Vec<_>>(),
-        [(fresh(200), capability(1))]
+        [(fresh(200), &capability(1))]
     );
     // A table of no slots and a table smaller than one word walk nothing past their size.
     let empty: CapabilityTable<Object, 0> = CapabilityTable::new();
@@ -525,7 +525,7 @@ fn a_refilled_slot_answers_to_its_new_key_only() {
     assert_eq!(by_insert.index(), old.index());
     assert_eq!(by_insert.generation(), 1);
     assert_eq!(cs.get(old), Err(Error::StaleKey));
-    assert_eq!(cs.get(by_insert), Ok(held(2)));
+    assert_eq!(cs.get(by_insert), Ok(&held(2)));
 
     cs.remove(by_insert).unwrap();
     let by_floor = cs.insert_at_or_above(0, held(3)).unwrap();
@@ -536,7 +536,7 @@ fn a_refilled_slot_answers_to_its_new_key_only() {
     for stale in [old, by_insert, by_floor] {
         assert_eq!(cs.get(stale), Err(Error::StaleKey));
     }
-    assert_eq!(cs.iter().next(), Some((by_index, held(4))));
+    assert_eq!(cs.iter().next(), Some((by_index, &held(4))));
     // A sweep advances the counter too.
     assert_eq!(cs.remove_matching(|_| true), 1);
     assert_eq!(cs.get(by_index), Err(Error::StaleKey));
@@ -856,4 +856,28 @@ fn the_free_slot_set_spans_its_words() {
         cs.insert_at_or_above(130, capability(1)).map(Key::index),
         Ok(130)
     );
+}
+
+/// **The object type need not be `Copy`.** A table lends its capability by reference, and
+/// `delegate` and `derive` clone the object, so an owner whose objects are cloned rather than
+/// copied (a name, a counted handle) holds them in the same table.
+#[test]
+fn an_object_that_is_only_clone_is_lent_and_cloned() {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Named(&'static str);
+
+    const TABLE: CapabilityTable<Named, 4> = CapabilityTable::new();
+    let mut cs = TABLE;
+    let key = cs
+        .insert(Capability::new(
+            Named("console"),
+            Rights::READ.union(Rights::GRANT),
+        ))
+        .unwrap();
+    let lent: &Capability<Named> = cs.get(key).unwrap();
+    assert_eq!(lent.object(), &Named("console"));
+    let copy = cs.derive(key, Rights::READ).unwrap();
+    assert_eq!(copy, Capability::new(Named("console"), Rights::READ));
+    assert_eq!(cs.iter().next(), Some((key, lent)));
+    assert_eq!(cs.remove(key).unwrap().object(), &Named("console"));
 }

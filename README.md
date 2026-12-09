@@ -10,8 +10,9 @@ rights its holder has over the object. The table lives where its holder cannot w
 holder sees only a key, so no holder can forge a capability. A holder can only pass one on, and a
 capability passed on never carries more than its source held. The crate is `no_std`, allocates
 nothing, has no dependency and contains no `unsafe` code. The owner supplies the object type and
-the size, which is part of the type. The object type must be `Copy`, such as an index, a handle
-or a small struct of them: the table hands out copies and never lends an entry.
+the size, which is part of the type. The object type is any type: `get` and `iter` lend a
+capability by reference, and only `delegate` and `derive`, which copy an object into a new
+capability, ask `Clone`.
 
 ## What it does
 
@@ -33,11 +34,11 @@ or a small struct of them: the table hands out copies and never lends an entry.
   words, so finding one reads at most four words, and a lookup by key costs one bounds check and
   one compare. `insert` takes the lowest free slot, `insert_at_or_above` the lowest at or above a
   floor, and `insert_at` a named empty slot; none overwrites a live capability. Each hands back the
-  key of the slot it filled. `get` returns a copy of a key's capability, and no call borrows an
-  entry or changes one in place. `derive` returns a copy of a key's capability with narrowed rights,
+  key of the slot it filled. `get` lends a key's capability by reference, and no call changes one in place.
+  `derive` returns a copy of a key's capability with narrowed rights,
   for the caller to file in this table or another. `remove` empties a key's slot and hands back
   what it held, and `remove_matching` empties every slot whose object matches and answers how
-  many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys,
+  many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys and a reference to each capability,
   and `Debug` prints them as a map from key to capability. `len` and `capacity` count the slots in
   use and the slots in all.
 - `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
