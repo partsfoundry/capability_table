@@ -167,10 +167,12 @@ already present and which version. To install it, once and with network access, 
 model checker. CI uses version 0.68.0, and another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs all fourteen harnesses one after another. It
-takes about ten minutes on a GitHub-hosted runner; a busy development machine took twenty-two
-minutes, at 2.25 gigabytes of peak memory. Two harnesses take most of it:
-`the_count_is_the_slots` about four and a half minutes and `the_free_mask_is_the_empty_slots` about
-two, both on the runner. Each of the other twelve finishes in under a minute. CI runs plain
+takes about ten minutes on a GitHub-hosted runner. On a development machine running another Kani job
+at the same time it took twenty-two and twenty-nine minutes in two runs, with a peak of up to 3.75
+gigabytes of memory, so plan for twenty to thirty minutes and 4 gigabytes. Two harnesses take most
+of it: `the_count_is_the_slots` about four and a half minutes on the runner (eleven on the busy
+machine) and `the_free_mask_is_the_empty_slots` about two (eight). Of the other twelve, seven finish
+in under ten seconds and five take one to three minutes on the busy machine. CI runs plain
 `cargo kani`, with no extra flags. To run one harness, give its full path and `--exact`:
 
 ```sh
@@ -183,12 +185,13 @@ A passing run prints several lines that look alarming. All of them are expected:
 - `warning: Found the following unsupported constructs`, followed by "Verification will fail if
   one or more of these constructs is reachable". A run that ends in `VERIFICATION:- SUCCESSFUL`
   never reached them.
-- Hundreds of `aborting path on assume(false)` lines. They mark paths that a harness's assumptions
+- Over a thousand `aborting path on assume(false)` lines. They mark paths that a harness's assumptions
   rule out.
 - Hundreds of checks described as `unreachable code`, some of them as `internal error: entered
   unreachable code`. Kani reports each one as passing: it marks code that cannot run, and none
   is a failure.
-- Source paths under `/home/runner/.rustup`, a directory that does not exist on your machine. They
+- Source paths under `/home/runner/.rustup` (some printed as `../runner/.rustup`), a directory that
+  does not exist on your machine. They
   come from the toolchain Kani ships.
 
 Trust the last line of the run: `Complete - 14 successfully verified harnesses, 0 failures, 14 total.`
@@ -201,7 +204,7 @@ cargo kani --harness verification::derive_never_widens_rights --exact   # ends V
 git checkout -- src
 ```
 
-The harness name is the part of the patch's file name after `verification.`. The run ends with
+`ls falsifications` lists the patches. Run one on a clean `src/`. `patch` may print `Hunk #1 succeeded at 189 (offset 5 lines)`; that is normal. The harness name is the part of the patch's file name after `verification.`. The run ends with
 `Complete - 0 successfully verified harnesses, 1 failures, 1 total.` The failed check does not name
 the assertion. Kani reports this one inside `core::panicking`, and its description is a
 placeholder that says Kani cannot print a message formatted at run time. The opening paragraph
