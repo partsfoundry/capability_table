@@ -167,9 +167,9 @@ already present and which version. To install it, once and with network access, 
 model checker. CI uses version 0.68.0, and another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs all fourteen harnesses one after another. It
-takes about ten minutes on a GitHub-hosted runner. On a development machine running another Kani job
-at the same time it took twenty-two and twenty-nine minutes in two runs, with a peak of up to 3.75
-gigabytes of memory, so plan for twenty to thirty minutes and 4 gigabytes. Two harnesses take most
+takes about ten minutes on a GitHub-hosted runner. A development machine running another Kani job
+took twenty-two and twenty-nine minutes in two runs, with a peak of up to 3.75 gigabytes of memory.
+Plan for twenty to thirty minutes and 4 gigabytes. Two harnesses take most
 of it: `the_count_is_the_slots` about four and a half minutes on the runner (eleven on the busy
 machine) and `the_free_mask_is_the_empty_slots` about two (eight). Of the other twelve, seven finish
 in under ten seconds and five take one to three minutes on the busy machine. CI runs plain
