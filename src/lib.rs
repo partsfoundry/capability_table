@@ -142,7 +142,7 @@ impl Rights {
     }
 
     /// Rights from a word as it stands, every bit but the marker kept: the one constructor, which
-    /// sets the marker. [`from_bits_truncate`](Self::from_bits_truncate) is the public door, and it
+    /// sets the marker. [`from_bits_truncate`](Self::from_bits_truncate) is the public way in, and it
     /// masks first.
     const fn from_word(bits: u32) -> Rights {
         match NonZeroU32::new(bits | PRESENT) {
@@ -324,9 +324,9 @@ impl<O: Clone> Capability<O> {
 }
 
 impl<O> Capability<O> {
-    /// **Mint a fresh capability to `object` with exactly this one's rights.** The mint site for
-    /// authority created outside [`CapabilityTable::derive`], such as carving a child resource
-    /// out of a parent. The harness `split_never_widens_rights` proves it, so a `GRANT`-less parent
+    /// **Mint a fresh capability to `object` with exactly this one's rights.** The call for
+    /// authority made outside [`CapabilityTable::derive`], such as carving a child resource
+    /// out of a parent. The Kani proof `split_never_widens_rights` covers it, so a `GRANT`-less parent
     /// cannot mint itself a `GRANT`-bearing child.
     #[must_use]
     pub fn mint_child(&self, object: O) -> Capability<O> {
@@ -380,8 +380,8 @@ impl core::fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
-/// **The name of one slot of a [`CapabilityTable`], at one generation.** Every door that takes
-/// a slot takes a key, and every door that fills a slot hands one back.
+/// **The name of one slot of a [`CapabilityTable`], at one generation.** Every method that takes
+/// a slot takes a key, and every method that fills a slot hands one back.
 ///
 /// The low 16 bits are the slot's index and the high 48 bits are the slot's generation counter
 /// when the key was made. Each removal advances the counter, so a key outlives its capability
@@ -820,7 +820,7 @@ impl<O, const N: usize> CapabilityTable<O, N> {
 
     /// Put a capability in the first free slot. An owner may call it for every short-lived
     /// capability it hands out, which is why it is one `trailing_zeros` per word and not a scan of
-    /// the slots (see the free-slot set's own doc).
+    /// the slots.
     ///
     /// # Errors
     ///
