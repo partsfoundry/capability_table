@@ -8,7 +8,7 @@ The second run of this repository's stranger test, against the tag `v0.1.0-pre.3
 
 - A fresh agent session with no earlier context. Its working directory held a fresh clone, checked
   out at the tag.
-- Its guides were the README and the rustdoc from `cargo doc`. It was told not to read `src/`, the
+- Its guides were the README and the rustdoc from `cargo doc`. Its instructions forbade reading `src/`, the
   changelog, the history, or this directory. The repository has no `examples/` directory.
 - Task: build the crate and run its tests and proofs from the README alone; check the minimum Rust
   version; run one falsification patch; then write a program in a separate crate with a path
@@ -51,7 +51,7 @@ The second run of this repository's stranger test, against the tag `v0.1.0-pre.3
 8. The rustdoc of `Capability::mint_child` and `Key` used the words "mint site" and "door", which
    the documentation does not define. They now say what the method is and use "method".
 
-The stranger also reported the following, and no change was made: the `NoSuchSlot` rustdoc leads
+The stranger also reported the following, and the change left each as it was: the `NoSuchSlot` rustdoc leads
 with the empty-slot case (the out-of-range case follows in the next sentence); the README's 6,216
 byte figure counts a sixteen-byte capability, and it is not a finding against the code; `Key` has
 no constructor from an index and a generation, which is deliberate. No finding needs a code change.
