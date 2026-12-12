@@ -963,8 +963,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
         }
     }
 
-    /// The keys, which are the capabilities, of the occupied slots, lowest first, in the order
-    /// [`iter`](Self::iter) walks them.
+    /// The keys of the occupied slots, lowest first, in the order [`iter`](Self::iter) walks
+    /// them.
     #[must_use]
     pub fn keys(&self) -> Keys<'_, O, N> {
         Keys { inner: self.iter() }
