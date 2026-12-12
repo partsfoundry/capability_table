@@ -10,11 +10,12 @@ before the clear, which the table must refuse as stale, reaching whatever the sl
 holds next.
 
 Expected to fail, and observed to: Kani reports `VERIFICATION:- FAILED`, and the first
-failing check is the harness's own `assert!` that `cs.get(old).err()` is
-`Some(Error::StaleKey)` ("an old key is not stale after clear"), directly after `clear`.
-A key at generation zero reached a capability before the clear, and the fresh table
-answers it `NoSuchSlot`. The assertion on the high-water mark, which a fresh table also
-breaks, comes after it.
+failing check is the harness's stale-key `assert!` directly after `clear` (`src/lib.rs`
+line 1533 at the time of writing). A key at generation zero reached a capability before the
+clear, and the fresh table answers it `NoSuchSlot`. A second check, the `assert_eq!` on the
+high-water mark, which a fresh table also breaks, fails too; Kani reports it under
+`assert_failed_inner`. Kani 0.68.0 prints a placeholder description for both, so they are
+named here by their place, not by their messages.
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
