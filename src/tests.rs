@@ -1015,3 +1015,22 @@ fn keys_and_values_follow_iter_and_stay_ended() {
     assert_eq!(values.next(), None);
     assert_eq!(values.next(), None);
 }
+
+/// **`clear` keeps refusing a key that `remove` made stale before it.** The promise is that every
+/// key handed out earlier stays refused, not only the keys that still reached a capability: a
+/// reset of the slots would forget the removal's generation, and the old key would then reach the
+/// slot's next occupant.
+#[test]
+fn clear_keeps_refusing_a_key_removed_before_it() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 8> = CapabilityTable::new();
+    let stale = cs.insert(held).unwrap();
+    cs.remove(stale).unwrap();
+    cs.insert_at(5, held).unwrap();
+    cs.clear();
+    assert_eq!(cs.get(stale), Err(Error::StaleKey));
+    let new = cs.insert_at(stale.index() as u64, held).unwrap();
+    assert_ne!(new, stale);
+    assert_eq!(cs.get(stale), Err(Error::StaleKey));
+    assert_eq!(cs.get(new), Ok(&held));
+}
