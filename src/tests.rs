@@ -892,3 +892,126 @@ fn with_capacity_takes_the_whole_storage_and_no_more() {
     let none = CapabilityTable::<Object, 0>::with_capacity(0).unwrap();
     assert_eq!(none.capacity(), 0);
 }
+
+/// **`contains_key` is `get` that says only yes or no.** It answers `true` for a live key and
+/// `false` for every key `get` refuses: one made stale by `remove`, one past the capacity, one to
+/// a slot never filled, and one with a later generation than its slot has reached.
+#[test]
+fn contains_key_is_true_exactly_when_get_lends() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs = CapabilityTable::<Object, 8>::with_capacity(4).unwrap();
+    let key = cs.insert(held).unwrap();
+    assert!(cs.contains_key(key));
+    assert!(!cs.contains_key(fresh(1)), "a never-filled slot");
+    assert!(!cs.contains_key(fresh(4)), "an index at the capacity");
+    assert!(!cs.contains_key(fresh(7)), "an index past the capacity");
+    assert!(!cs.contains_key(Key::new(0, 5)), "a later generation");
+    cs.remove(key).unwrap();
+    assert!(!cs.contains_key(key), "a stale key");
+    let again = cs.insert(held).unwrap();
+    assert!(cs.contains_key(again));
+    assert!(
+        !cs.contains_key(key),
+        "the old key after the slot is refilled"
+    );
+}
+
+/// **`clear` empties slots in two free-slot words and refuses every old key.** It is a removal of
+/// every occupied slot, so the table is empty, the mark and the capacity stay, and a slot refilled
+/// afterwards answers to a new key only.
+#[test]
+fn clear_empties_every_slot_and_refuses_every_old_key() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 130> = CapabilityTable::new();
+    let old = [3, 64, 129].map(|slot| cs.insert_at(slot, held).unwrap());
+    let mark = cs.highest_len();
+    cs.clear();
+    assert_eq!(cs.len(), 0);
+    assert!(cs.is_empty());
+    assert_eq!(cs.highest_len(), mark);
+    assert_eq!(cs.capacity(), 130);
+    assert_eq!(cs.iter().next(), None);
+    for key in old {
+        assert_eq!(cs.get(key), Err(Error::StaleKey));
+        assert!(!cs.contains_key(key));
+    }
+    let new = cs.insert(held).unwrap();
+    assert_eq!(new.index(), 0);
+    let new_at_three = cs.insert_at(3, held).unwrap();
+    assert_ne!(new_at_three, old[0]);
+    assert_eq!(cs.get(old[0]), Err(Error::StaleKey));
+    assert_eq!(cs.get(new_at_three), Ok(&held));
+}
+
+/// **`clear` retires a slot at the last generation, as `remove` does.** Without that the counter
+/// would come round to zero and the slot's first keys would match again.
+#[test]
+fn clear_retires_a_slot_at_the_last_generation() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 3> = CapabilityTable::new();
+    cs.set_generation(1, MAXIMUM_GENERATION);
+    cs.insert_at(1, held).unwrap();
+    cs.clear();
+    assert_eq!(cs.insert_at(1, held), Err(Error::NoSuchSlot));
+    assert_eq!(cs.capacity(), 3);
+}
+
+/// **`clear` on an empty table changes nothing.** A slot never filled keeps generation zero, so
+/// its first key is still the slot's index.
+#[test]
+fn clear_on_an_empty_table_changes_nothing() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
+    cs.clear();
+    assert_eq!(cs.len(), 0);
+    assert_eq!(cs.highest_len(), 0);
+    assert_eq!(cs.insert_at(0, held), Ok(fresh(0)));
+}
+
+/// **`clear` on a full table empties all of it and every slot fills again.**
+#[test]
+fn clear_on_a_full_table_frees_every_slot() {
+    let held = Capability::new(Object::Console, Rights::READ);
+    let mut cs: CapabilityTable<Object, MAXIMUM_SLOTS> = CapabilityTable::new();
+    for _ in 0..MAXIMUM_SLOTS {
+        cs.insert(held).unwrap();
+    }
+    assert_eq!(cs.insert(held), Err(Error::NoFreeSlot));
+    cs.clear();
+    assert_eq!(cs.len(), 0);
+    for _ in 0..MAXIMUM_SLOTS {
+        cs.insert(held).unwrap();
+    }
+    assert_eq!(cs.len(), MAXIMUM_SLOTS);
+}
+
+/// **`keys` and `values` are `iter` with one half dropped**, in the same order, across two
+/// free-slot words, and each stays ended once it has ended.
+#[test]
+fn keys_and_values_follow_iter_and_stay_ended() {
+    extern crate std;
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::READ);
+    let mut cs: CapabilityTable<Object, 130> = CapabilityTable::new();
+    for slot in [2, 63, 64, 129] {
+        cs.insert_at(slot, capability(slot)).unwrap();
+    }
+    assert_eq!(
+        cs.keys().collect::<std::vec::Vec<_>>(),
+        cs.iter().map(|(k, _)| k).collect::<std::vec::Vec<_>>()
+    );
+    assert_eq!(
+        cs.values().collect::<std::vec::Vec<_>>(),
+        cs.iter().map(|(_, c)| c).collect::<std::vec::Vec<_>>()
+    );
+    assert_eq!(cs.keys().count(), 4);
+    let mut keys = cs.keys();
+    let mut values = cs.values();
+    for _ in 0..4 {
+        assert!(keys.next().is_some());
+        assert!(values.next().is_some());
+    }
+    assert_eq!(keys.next(), None);
+    assert_eq!(keys.next(), None);
+    assert_eq!(values.next(), None);
+    assert_eq!(values.next(), None);
+}

@@ -818,6 +818,23 @@ impl<O, const N: usize> CapabilityTable<O, N> {
         self.slot(slot).ok_or(Error::NoSuchSlot)
     }
 
+    /// Whether `key` reaches a capability now, exactly when [`get`](Self::get) would lend one. A
+    /// stale key, an out-of-range key and a key to an empty slot all answer `false`.
+    ///
+    /// ```
+    /// use capability_table::{Capability, CapabilityTable, Rights};
+    ///
+    /// let mut table: CapabilityTable<u8, 4> = CapabilityTable::new();
+    /// let key = table.insert(Capability::new(7, Rights::ALL)).unwrap();
+    /// assert!(table.contains_key(key));
+    /// table.remove(key).unwrap();
+    /// assert!(!table.contains_key(key));
+    /// ```
+    #[must_use]
+    pub fn contains_key(&self, key: Key) -> bool {
+        self.get(key).is_ok()
+    }
+
     /// Put a capability in the first free slot. An owner may call it for every short-lived
     /// capability it hands out, which is why it is one `trailing_zeros` per word and not a scan of
     /// the slots.
@@ -946,6 +963,20 @@ impl<O, const N: usize> CapabilityTable<O, N> {
         }
     }
 
+    /// The keys, which are the capabilities, of the occupied slots, lowest first, in the order
+    /// [`iter`](Self::iter) walks them.
+    #[must_use]
+    pub fn keys(&self) -> Keys<'_, O, N> {
+        Keys { inner: self.iter() }
+    }
+
+    /// The capabilities of the occupied slots, lowest first, in the order [`iter`](Self::iter)
+    /// walks them.
+    #[must_use]
+    pub fn values(&self) -> Values<'_, O, N> {
+        Values { inner: self.iter() }
+    }
+
     /// Empty every occupied slot whose object satisfies `matches`, in place, and answer how many
     /// it emptied: the revocation sweep's primitive, behaviorally a `get`-then-`remove` per slot.
     /// It reads each slot once and walks the occupied masks, not `0..N`, because a sweep may visit
@@ -964,6 +995,30 @@ impl<O, const N: usize> CapabilityTable<O, N> {
             }
         }
         emptied
+    }
+
+    /// **Empty every slot, as [`remove`](Self::remove) would empty each one.** Every key the table
+    /// handed out is refused from then on with [`Error::StaleKey`], even once its slot holds
+    /// something new. A slot whose counter ran out is retired, as `remove` retires it.
+    /// [`capacity`](Self::capacity) is unchanged, and so is [`highest_len`](Self::highest_len),
+    /// because it never falls. It costs the table's occupancy, not its capacity, like
+    /// [`remove_matching`](Self::remove_matching). Unlike making a new table, it keeps every
+    /// slot's generation, which is what keeps old keys refused.
+    ///
+    /// ```
+    /// use capability_table::{Capability, CapabilityTable, Error, Rights};
+    ///
+    /// let mut table: CapabilityTable<u8, 4> = CapabilityTable::new();
+    /// let first = table.insert(Capability::new(1, Rights::ALL)).unwrap();
+    /// table.insert(Capability::new(2, Rights::ALL)).unwrap();
+    /// table.clear();
+    /// assert!(table.is_empty());
+    /// assert_eq!(table.get(first).err(), Some(Error::StaleKey));
+    /// assert_eq!(table.highest_len(), 2);
+    /// ```
+    #[doc(alias = "remove_all")]
+    pub fn clear(&mut self) {
+        self.remove_matching(|_| true);
     }
 }
 
@@ -1005,6 +1060,37 @@ impl<'a, O, const N: usize> Iterator for Iter<'a, O, N> {
 }
 
 impl<O, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
+
+/// **The keys of a table's occupied slots**, lowest first. Made by [`CapabilityTable::keys`].
+pub struct Keys<'a, O, const N: usize> {
+    inner: Iter<'a, O, N>,
+}
+
+impl<O, const N: usize> Iterator for Keys<'_, O, N> {
+    type Item = Key;
+
+    fn next(&mut self) -> Option<Key> {
+        self.inner.next().map(|(key, _)| key)
+    }
+}
+
+impl<O, const N: usize> core::iter::FusedIterator for Keys<'_, O, N> {}
+
+/// **The capabilities of a table's occupied slots**, lowest first. Made by
+/// [`CapabilityTable::values`].
+pub struct Values<'a, O, const N: usize> {
+    inner: Iter<'a, O, N>,
+}
+
+impl<'a, O, const N: usize> Iterator for Values<'a, O, N> {
+    type Item = &'a Capability<O>;
+
+    fn next(&mut self) -> Option<&'a Capability<O>> {
+        self.inner.next().map(|(_, capability)| capability)
+    }
+}
+
+impl<O, const N: usize> core::iter::FusedIterator for Values<'_, O, N> {}
 
 impl<'a, O, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
     type Item = (Key, &'a Capability<O>);
