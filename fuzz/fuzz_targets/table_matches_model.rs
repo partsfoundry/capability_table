@@ -122,156 +122,215 @@ fn pick(input: &mut Input<'_>, model: &Model, issued: &[Key]) -> Option<Key> {
 fn new_entry(input: &mut Input<'_>, next_object: &mut u32) -> Option<Entry> {
     let rights = u32::from(input.byte()?) & Rights::ALL.bits();
     *next_object += 1;
-    Some(Entry { object: *next_object, rights })
+    Some(Entry {
+        object: *next_object,
+        rights,
+    })
 }
 
 fn capability(entry: Entry) -> Capability<u32> {
     Capability::new(entry.object, Rights::from_bits_truncate(entry.rights))
 }
 
+/// The table under test, its model, and what the run has handed out so far.
+struct Run {
+    table: Table,
+    model: Model,
+    /// Every key the table has handed out, oldest first.
+    issued: Vec<Key>,
+    next_object: u32,
+}
+
+impl Run {
+    fn entry(&mut self, input: &mut Input<'_>) -> Option<Entry> {
+        new_entry(input, &mut self.next_object)
+    }
+
+    fn key(&self, input: &mut Input<'_>) -> Option<Key> {
+        pick(input, &self.model, &self.issued)
+    }
+
+    fn insert(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let entry = self.entry(input)?;
+        let got = self.table.insert(capability(entry));
+        match self.model.first_free_from(0) {
+            Some(slot) => self.filled(got, slot, entry, "insert"),
+            None => assert_eq!(got, Err(Error::NoFreeSlot), "insert into a full table"),
+        }
+        Some(())
+    }
+
+    fn insert_at(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let capacity = self.model.slots.len();
+        let slot = usize::from(input.byte()?) % (capacity + 2);
+        let entry = self.entry(input)?;
+        let got = self.table.insert_at(slot as u64, capability(entry));
+        if slot >= capacity {
+            assert_eq!(got, Err(Error::NoSuchSlot), "insert_at past the capacity");
+        } else if self.model.slots[slot].is_some() {
+            assert_eq!(got, Err(Error::SlotOccupied), "insert_at an occupied slot");
+        } else {
+            self.filled(got, slot, entry, "insert_at");
+        }
+        Some(())
+    }
+
+    fn insert_at_or_above(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let floor = usize::from(input.byte()?) % (self.model.slots.len() + 2);
+        let entry = self.entry(input)?;
+        let got = self
+            .table
+            .insert_at_or_above(floor as u64, capability(entry));
+        match self.model.first_free_from(floor) {
+            Some(slot) => self.filled(got, slot, entry, "insert_at_or_above"),
+            None => assert_eq!(got, Err(Error::NoFreeSlot), "no free slot above the floor"),
+        }
+        Some(())
+    }
+
+    /// A fill the model expects to have succeeded in `slot`: the table must name the same key.
+    fn filled(&mut self, got: Result<Key, Error>, slot: usize, entry: Entry, what: &str) {
+        let bits = self.model.fill(slot, entry);
+        let key = got.unwrap_or_else(|error| panic!("{what} refused: {error:?}"));
+        assert_eq!(key.bits(), bits, "{what} key");
+        self.issued.push(key);
+    }
+
+    fn get(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        match (self.table.get(key), self.model.get(key)) {
+            (Ok(got), Ok(want)) => check_capability(got, want, "get"),
+            (Err(got), Err(want)) => assert_eq!(got, want, "get error"),
+            (got, want) => panic!("get: table {got:?}, model ok = {}", want.is_ok()),
+        }
+        Some(())
+    }
+
+    fn remove(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        let got = self.table.remove(key);
+        match self.model.get(key) {
+            Ok(want) => {
+                let slot = self.model.resolve(key).expect("resolved above");
+                self.model.empty(slot);
+                check_capability(&got.expect("remove of a held key"), want, "remove");
+            }
+            Err(want) => assert_eq!(got.err(), Some(want), "remove error"),
+        }
+        Some(())
+    }
+
+    /// The rule both `delegate` and `derive` answer to, given the held entry and the request.
+    fn check_narrowing(got: Result<Capability<u32>, Error>, want: Entry, rights: u32, what: &str) {
+        if want.rights & Rights::GRANT.bits() == 0 {
+            assert_eq!(
+                got.err(),
+                Some(Error::GrantRequired),
+                "{what} without GRANT"
+            );
+        } else if rights & !want.rights != 0 {
+            assert_eq!(got.err(), Some(Error::CannotWiden), "{what} widening");
+        } else {
+            let copy = got.unwrap_or_else(|error| panic!("{what} refused: {error:?}"));
+            check_capability(
+                &copy,
+                Entry {
+                    object: want.object,
+                    rights,
+                },
+                what,
+            );
+        }
+    }
+
+    fn delegate(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        let rights = u32::from(input.byte()?) & Rights::ALL.bits();
+        if let Ok(held) = self.table.get(key) {
+            let want = self
+                .model
+                .get(key)
+                .expect("model holds what the table holds");
+            let got = held.delegate(Rights::from_bits_truncate(rights));
+            Self::check_narrowing(got, want, rights, "delegate");
+        }
+        Some(())
+    }
+
+    fn derive(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        let rights = u32::from(input.byte()?) & Rights::ALL.bits();
+        let got = self.table.derive(key, Rights::from_bits_truncate(rights));
+        match self.model.get(key) {
+            Err(want) => assert_eq!(got.err(), Some(want), "derive lookup error"),
+            Ok(want) => Self::check_narrowing(got, want, rights, "derive"),
+        }
+        Some(())
+    }
+
+    /// `mint_child`: exactly the parent's rights, a new object.
+    fn mint_child(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        if let Ok(parent) = self.table.get(key) {
+            let want = self
+                .model
+                .get(key)
+                .expect("model holds what the table holds");
+            self.next_object += 1;
+            let child = parent.mint_child(self.next_object);
+            let expected = Entry {
+                object: self.next_object,
+                rights: want.rights,
+            };
+            check_capability(&child, expected, "mint_child");
+        }
+        Some(())
+    }
+
+    fn remove_matching(&mut self, input: &mut Input<'_>) -> Option<()> {
+        let modulus = u32::from(input.byte()? % 5) + 1;
+        let remainder = u32::from(input.byte()?) % modulus;
+        let got = self
+            .table
+            .remove_matching(|object| object % modulus == remainder);
+        let mut emptied = 0;
+        for slot in 0..self.model.slots.len() {
+            if matches!(self.model.slots[slot], Some(e) if e.object % modulus == remainder) {
+                self.model.empty(slot);
+                emptied += 1;
+            }
+        }
+        assert_eq!(got, emptied, "remove_matching count");
+        Some(())
+    }
+}
+
 fn run(data: &[u8]) -> Option<()> {
     let mut input = Input(data);
     let capacity = usize::from(input.byte()?) % STORAGE + 1;
-    let mut table = Table::with_capacity(capacity).expect("capacity within the storage");
-    let mut model = Model {
-        slots: vec![None; capacity],
-        generations: vec![0; capacity],
-        peak: 0,
+    let mut state = Run {
+        table: Table::with_capacity(capacity).expect("capacity within the storage"),
+        model: Model {
+            slots: vec![None; capacity],
+            generations: vec![0; capacity],
+            peak: 0,
+        },
+        issued: Vec::new(),
+        next_object: 0,
     };
-    // Every key the table has handed out, oldest first, and a counter for fresh objects.
-    let mut issued: Vec<Key> = Vec::new();
-    let mut next_object = 0u32;
-
     while let Some(op) = input.byte() {
         match op % 9 {
-            0 => {
-                let entry = new_entry(&mut input, &mut next_object)?;
-                let got = table.insert(capability(entry));
-                match model.first_free_from(0) {
-                    Some(slot) => {
-                        let bits = model.fill(slot, entry);
-                        let key = got.expect("insert into a table with a free slot");
-                        assert_eq!(key.bits(), bits, "insert key");
-                        issued.push(key);
-                    }
-                    None => assert_eq!(got, Err(Error::NoFreeSlot), "insert into a full table"),
-                }
-            }
-            1 => {
-                let slot = u64::from(input.byte()?) % (capacity as u64 + 2);
-                let entry = new_entry(&mut input, &mut next_object)?;
-                let got = table.insert_at(slot, capability(entry));
-                if slot >= capacity as u64 {
-                    assert_eq!(got, Err(Error::NoSuchSlot), "insert_at past the capacity");
-                } else if model.slots[slot as usize].is_some() {
-                    assert_eq!(got, Err(Error::SlotOccupied), "insert_at an occupied slot");
-                } else {
-                    let bits = model.fill(slot as usize, entry);
-                    let key = got.expect("insert_at an empty slot");
-                    assert_eq!(key.bits(), bits, "insert_at key");
-                    issued.push(key);
-                }
-            }
-            2 => {
-                let floor = u64::from(input.byte()?) % (capacity as u64 + 2);
-                let entry = new_entry(&mut input, &mut next_object)?;
-                let got = table.insert_at_or_above(floor, capability(entry));
-                match model.first_free_from(floor as usize) {
-                    Some(slot) => {
-                        let bits = model.fill(slot, entry);
-                        let key = got.expect("insert_at_or_above with a free slot above");
-                        assert_eq!(key.bits(), bits, "insert_at_or_above key");
-                        issued.push(key);
-                    }
-                    None => assert_eq!(
-                        got,
-                        Err(Error::NoFreeSlot),
-                        "insert_at_or_above with no free slot above"
-                    ),
-                }
-            }
-            3 => {
-                let key = pick(&mut input, &model, &issued)?;
-                match (table.get(key), model.get(key)) {
-                    (Ok(got), Ok(want)) => check_capability(got, want, "get"),
-                    (Err(got), Err(want)) => assert_eq!(got, want, "get error"),
-                    (got, want) => panic!("get: table {got:?}, model ok = {}", want.is_ok()),
-                }
-            }
-            4 => {
-                let key = pick(&mut input, &model, &issued)?;
-                let got = table.remove(key);
-                match model.get(key) {
-                    Ok(want) => {
-                        let slot = model.resolve(key).expect("resolved above");
-                        model.empty(slot);
-                        check_capability(&got.expect("remove of a held key"), want, "remove");
-                    }
-                    Err(want) => assert_eq!(got.err(), Some(want), "remove error"),
-                }
-            }
-            5 => {
-                // delegate on the capability a key names.
-                let key = pick(&mut input, &model, &issued)?;
-                let rights = u32::from(input.byte()?) & Rights::ALL.bits();
-                if let Ok(held) = table.get(key) {
-                    let want = model.get(key).expect("model holds what the table holds");
-                    let got = held.delegate(Rights::from_bits_truncate(rights));
-                    if want.rights & Rights::GRANT.bits() == 0 {
-                        assert_eq!(got.err(), Some(Error::GrantRequired), "delegate without GRANT");
-                    } else if rights & !want.rights != 0 {
-                        assert_eq!(got.err(), Some(Error::CannotWiden), "delegate widening");
-                    } else {
-                        let copy = got.expect("delegate within the held rights");
-                        check_capability(&copy, Entry { object: want.object, rights }, "delegate");
-                    }
-                }
-            }
-            6 => {
-                // derive: the same rule through the table, lookup errors included.
-                let key = pick(&mut input, &model, &issued)?;
-                let rights = u32::from(input.byte()?) & Rights::ALL.bits();
-                let got = table.derive(key, Rights::from_bits_truncate(rights));
-                match model.get(key) {
-                    Err(want) => assert_eq!(got.err(), Some(want), "derive lookup error"),
-                    Ok(want) if want.rights & Rights::GRANT.bits() == 0 => {
-                        assert_eq!(got.err(), Some(Error::GrantRequired), "derive without GRANT");
-                    }
-                    Ok(want) if rights & !want.rights != 0 => {
-                        assert_eq!(got.err(), Some(Error::CannotWiden), "derive widening");
-                    }
-                    Ok(want) => {
-                        let copy = got.expect("derive within the held rights");
-                        check_capability(&copy, Entry { object: want.object, rights }, "derive");
-                    }
-                }
-            }
-            7 => {
-                // mint_child: exactly the parent's rights, a new object.
-                let key = pick(&mut input, &model, &issued)?;
-                if let Ok(parent) = table.get(key) {
-                    let want = model.get(key).expect("model holds what the table holds");
-                    next_object += 1;
-                    let child = parent.mint_child(next_object);
-                    let expected = Entry { object: next_object, rights: want.rights };
-                    check_capability(&child, expected, "mint_child");
-                }
-            }
-            _ => {
-                let modulus = u32::from(input.byte()? % 5) + 1;
-                let remainder = u32::from(input.byte()?) % modulus;
-                let got = table.remove_matching(|object| object % modulus == remainder);
-                let mut emptied = 0;
-                for slot in 0..model.slots.len() {
-                    if matches!(model.slots[slot], Some(e) if e.object % modulus == remainder) {
-                        model.empty(slot);
-                        emptied += 1;
-                    }
-                }
-                assert_eq!(got, emptied, "remove_matching count");
-            }
+            0 => state.insert(&mut input)?,
+            1 => state.insert_at(&mut input)?,
+            2 => state.insert_at_or_above(&mut input)?,
+            3 => state.get(&mut input)?,
+            4 => state.remove(&mut input)?,
+            5 => state.delegate(&mut input)?,
+            6 => state.derive(&mut input)?,
+            7 => state.mint_child(&mut input)?,
+            _ => state.remove_matching(&mut input)?,
         }
-        check_whole(&table, &model);
+        check_whole(&state.table, &state.model);
     }
     Some(())
 }
