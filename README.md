@@ -171,16 +171,17 @@ already present and which version. To install it, once and with network access, 
 `cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads a
 model checker. CI uses version 0.68.0, and another version may verify differently.
 
-Then `cargo kani`, from the crate's directory, runs all fifteen harnesses one after another. It
-takes about ten minutes on a GitHub-hosted runner. A development machine running another Kani job
-took twenty-two and twenty-nine minutes in two runs, with a peak of up to 3.75 gigabytes of memory.
-Plan for twenty to thirty minutes and 4 gigabytes. Three harnesses take most of it:
-`the_count_is_the_slots` about four and a half minutes on the runner (eleven on the busy machine)
-and `the_free_mask_is_the_empty_slots` about two (eight), and
-`clear_empties_every_slot_and_refuses_every_old_key` about four and a half on a development machine
-with no other job running (no runner figure yet). Of the other twelve, seven finish in under ten
-seconds and five take one to three minutes on the busy machine. CI runs plain `cargo kani`, with no
-extra flags. To run one harness, give its full path and `--exact`:
+Then `cargo kani`, from the crate's directory, runs all fifteen harnesses one after another. The
+totals below were measured with the fourteen harnesses that existed before
+`clear_empties_every_slot_and_refuses_every_old_key`, which adds about four and a half to five
+minutes on a development machine (no runner figure yet). The suite takes about ten minutes on a
+GitHub-hosted runner. A development machine running another Kani job took twenty-two and
+twenty-nine minutes in two runs, with a peak of up to 3.75 gigabytes of memory. Plan for twenty to
+thirty minutes and 4 gigabytes. Two of the fourteen take most of that time. `the_count_is_the_slots`
+takes about four and a half minutes on the runner (eleven on the busy machine).
+`the_free_mask_is_the_empty_slots` takes about two (eight). Of the other twelve, seven finish in
+under ten seconds and five take one to three minutes on the busy machine. CI runs plain
+`cargo kani`, with no extra flags. To run one harness, give its full path and `--exact`:
 
 ```sh
 cargo kani --harness verification::derive_never_widens_rights --exact
