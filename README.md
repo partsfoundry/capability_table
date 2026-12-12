@@ -34,11 +34,12 @@ capability, ask `Clone`.
   words, so finding one reads at most four words, and a lookup by key costs one bounds check and
   one compare. `insert` takes the lowest free slot, `insert_at_or_above` the lowest at or above a
   floor, and `insert_at` a named empty slot; none overwrites a live capability. Each hands back the
-  key of the slot it filled. `get` lends a key's capability by reference, and no call changes one in place.
+  key of the slot it filled. `get` lends a key's capability by reference, `contains_key` answers whether a key reaches a capability now, and no call changes one in place.
   `derive` returns a copy of a key's capability with narrowed rights,
   for the caller to file in this table or another. `remove` empties a key's slot and hands back
   what it held, and `remove_matching` empties every slot whose object matches and answers how
-  many. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys and a reference to each capability,
+  many. `clear` empties every slot, and every key handed out before is refused as stale. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with their keys and a reference to each capability,
+  `keys` and `values` walk the same slots for one half each,
   and `Debug` prints them as a map from key to capability. `len` and `capacity` count the slots in
   use and the slots in all.
 - `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
@@ -107,7 +108,7 @@ assert!(!read_only.intersection(Rights::ALL).allows(Rights::WRITE));
 
 ## What is proven
 
-Fourteen [Kani](https://github.com/model-checking/kani) harnesses, in `mod verification` at the end of
+Fifteen [Kani](https://github.com/model-checking/kani) harnesses, in `mod verification` at the end of
 `src/lib.rs`. The rights proofs hold for every one of the 2^31 words a `Rights` can hold (its top
 bit is a marker, not a right). Each table proof states its bound as an assumption. It covers every size up to
 67 slots and every state of two windows of three slots (each window slot empty, filled or retired, at any
@@ -137,6 +138,9 @@ includes every state of every table of up to three slots, and every slot index.
   reaches the new capability.
 - `remove_touches_only_its_slot`: removing through a key leaves every other slot as it was, its
   generation included.
+- `clear_empties_every_slot_and_refuses_every_old_key`: `clear` leaves the table empty with its
+  free set, count, mark, size and retired slots intact, and every key that reached a capability
+  before is refused as stale, even once its slot is filled again.
 - `derive_never_widens_rights`: a successful `derive` returns exactly the rights asked for, and they
   are within the source's.
 - `delegation_needs_grant_and_never_widens`: `delegate` succeeds exactly when the source holds
@@ -166,12 +170,14 @@ already present and which version. To install it, once and with network access, 
 `cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads a
 model checker. CI uses version 0.68.0, and another version may verify differently.
 
-Then `cargo kani`, from the crate's directory, runs all fourteen harnesses one after another. It
+Then `cargo kani`, from the crate's directory, runs all fifteen harnesses one after another. It
 takes about ten minutes on a GitHub-hosted runner. A development machine running another Kani job
 took twenty-two and twenty-nine minutes in two runs, with a peak of up to 3.75 gigabytes of memory.
-Plan for twenty to thirty minutes and 4 gigabytes. Two harnesses take most
+Plan for twenty to thirty minutes and 4 gigabytes. Three harnesses take most
 of it: `the_count_is_the_slots` about four and a half minutes on the runner (eleven on the busy
-machine) and `the_free_mask_is_the_empty_slots` about two (eight). Of the other twelve, seven finish
+machine) and `the_free_mask_is_the_empty_slots` about two (eight), and
+`clear_empties_every_slot_and_refuses_every_old_key` about five on a development machine with no
+other job running (no runner figure yet). Of the other twelve, seven finish
 in under ten seconds and five take one to three minutes on the busy machine. CI runs plain
 `cargo kani`, with no extra flags. To run one harness, give its full path and `--exact`:
 
@@ -194,7 +200,7 @@ A passing run prints several lines that look alarming. All of them are expected:
   does not exist on your machine. They
   come from the toolchain Kani ships.
 
-Trust the last line of the run: `Complete - 14 successfully verified harnesses, 0 failures, 14 total.`
+Trust the last line of the run: `Complete - 15 successfully verified harnesses, 0 failures, 15 total.`
 
 ### Running one falsification patch
 
