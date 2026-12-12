@@ -1507,6 +1507,63 @@ mod verification {
         assert_eq!((cs.slot(other).cloned(), cs.key(other)), before);
     }
 
+    /// Falsification: replayable `falsifications/verification.clear_empties_every_slot_and_refuses_every_old_key.patch`
+    /// **`clear` empties every slot as `remove` would, so every old key stays refused.** After
+    /// `clear` the table is empty, its free set and count are right, its mark and size are
+    /// unchanged, every retired slot is still retired, and a key that reached a capability before
+    /// answers `StaleKey`, even once its slot is filled again. The bound: every size up to
+    /// [`PROOF_STORAGE`], assumed below. `#[kani::unwind(5)]`, by `the_count_is_the_slots`'s
+    /// argument: `clear` walks the occupied bits, at most the window's three in a word, over the
+    /// four free-slot words.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn clear_empties_every_slot_and_refuses_every_old_key() {
+        let position = any_position();
+        let size: usize = kani::any();
+        kani::assume(size <= PROOF_STORAGE);
+        let mut cs = any_capability_table(size);
+        let old = any_key();
+        let reached = cs.get(old).is_ok();
+        let mark = cs.highest_len();
+        let retired = cs.retired_mask();
+
+        cs.clear();
+
+        assert!(cs.is_empty(), "the table is not empty after clear");
+        assert!(cs.len() == 0, "the count is not zero after clear");
+        assert!(
+            is_free_set_right_at(&cs, position),
+            "the free set is wrong after clear"
+        );
+        assert!(
+            is_count_right_at(&cs, position),
+            "the count is wrong after clear"
+        );
+        assert_eq!(cs.highest_len(), mark, "clear moved the mark");
+        assert_eq!(cs.size(), size, "clear changed the size");
+        let after = cs.retired_mask();
+        assert!(
+            (0..FREE_WORDS).all(|w| retired[w] & !after[w] == 0),
+            "clear un-retired a slot"
+        );
+        if reached {
+            assert_eq!(
+                cs.get(old).err(),
+                Some(Error::StaleKey),
+                "an old key is not stale after clear"
+            );
+            let _ = cs.insert_at(
+                old.index() as u64,
+                Capability::new(kani::any(), Rights::from_word(kani::any())),
+            );
+            assert_eq!(
+                cs.get(old).err(),
+                Some(Error::StaleKey),
+                "an old key reaches the slot's next occupant"
+            );
+        }
+    }
+
     /// Falsification: replayable `falsifications/verification.derive_never_widens_rights.patch`
     /// **The central theorem, on the real `CapabilityTable::derive`.** For any source rights and any request,
     /// if the derive succeeds then the copy it returns holds no more than the source did, and
