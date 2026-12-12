@@ -9,12 +9,12 @@ retired set and the high-water mark. The authority cost is a holder of a key fro
 before the clear, which the table must refuse as stale, reaching whatever the slot
 holds next.
 
-Expected to fail, and observed to: Kani reports `VERIFICATION:- FAILED` with one
-failing check, the `assert_eq!` of `cs.highest_len()` against `mark` ("clear moved
-the mark"), on any table that held a capability before the clear. The assertions
-before it (empty, count, free set, count at a position) pass, since a fresh table
-satisfies them; the retired-set and stale-key assertions after it are only reached on
-paths where the mark survived.
+Expected to fail, and observed to: Kani reports `VERIFICATION:- FAILED`, and the first
+failing check is the harness's own `assert!` that `cs.get(old).err()` is
+`Some(Error::StaleKey)` ("an old key is not stale after clear"), directly after `clear`.
+A key at generation zero reached a capability before the clear, and the fresh table
+answers it `NoSuchSlot`. The assertion on the high-water mark, which a fresh table also
+breaks, comes after it.
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs

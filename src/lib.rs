@@ -1529,6 +1529,12 @@ mod verification {
 
         cs.clear();
 
+        if reached {
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
+                "an old key is not stale after clear"
+            );
+        }
         assert!(cs.is_empty(), "the table is not empty after clear");
         assert!(cs.len() == 0, "the count is not zero after clear");
         assert!(
@@ -1547,18 +1553,12 @@ mod verification {
             "clear un-retired a slot"
         );
         if reached {
-            assert_eq!(
-                cs.get(old).err(),
-                Some(Error::StaleKey),
-                "an old key is not stale after clear"
-            );
             let _ = cs.insert_at(
                 old.index() as u64,
                 Capability::new(kani::any(), Rights::from_word(kani::any())),
             );
-            assert_eq!(
-                cs.get(old).err(),
-                Some(Error::StaleKey),
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
                 "an old key reaches the slot's next occupant"
             );
         }
