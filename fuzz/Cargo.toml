@@ -1,0 +1,26 @@
+# The cargo-fuzz target, in a workspace of its own so that `cargo build` and `cargo test` at the
+# root never build it. It needs nightly: `cargo +nightly fuzz run table_matches_model`.
+
+[package]
+name = "capability_table-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.capability_table]
+path = ".."
+
+[[bin]]
+name = "table_matches_model"
+path = "fuzz_targets/table_matches_model.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
