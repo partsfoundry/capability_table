@@ -224,6 +224,11 @@ reverts the patch.
   years. The counter width and this rule are provisional. No public call sets a slot's counter, so
   a program cannot reach retirement from outside; the crate's own tests and proofs check it.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
+- The crate keeps no derivation tree. A derived copy is a plain value that usually goes into another
+  table, so revocation is by sweeping a table for an object with `remove_matching`, the model that
+  FreeBSD Capsicum, Zircon and KeyKOS use. A program that needs seL4-style revocation of one
+  capability's descendants across tables must track derivations itself; a companion type for that
+  may come later on request.
 
 ## Minimum Rust version
 
