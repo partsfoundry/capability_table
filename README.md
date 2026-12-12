@@ -211,6 +211,21 @@ placeholder that says Kani cannot print a message formatted at run time. The ope
 of the patch names the harness it falsifies and the defect it plants. `git checkout -- src`
 reverts the patch.
 
+## Using it
+
+Add the crate to a project:
+
+```sh
+cargo add capability_table
+```
+
+or name it in `Cargo.toml`:
+
+```toml
+[dependencies]
+capability_table = "0.1"
+```
+
 ## BUGS
 
 - No table holds more than `MAXIMUM_SLOTS` (256) slots. A table type with a larger `N` does not
@@ -224,6 +239,11 @@ reverts the patch.
   years. The counter width and this rule are provisional. No public call sets a slot's counter, so
   a program cannot reach retirement from outside; the crate's own tests and proofs check it.
 - `REVOKE` is a right like the others; this crate does not say which objects consult it.
+- The crate keeps no derivation tree. A derived copy is a plain value that usually goes into another
+  table, so revocation is by sweeping a table for an object with `remove_matching`, the model that
+  FreeBSD Capsicum, Zircon and KeyKOS use. A program that needs seL4-style revocation of one
+  capability's descendants across tables must track derivations itself; a companion type for that
+  may come later on request.
 
 ## Minimum Rust version
 

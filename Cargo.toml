@@ -1,6 +1,6 @@
 [package]
 name = "capability_table"
-version = "0.1.0-pre.3"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "A table, sized at creation, of unforgeable capabilities with rights that only narrow, proven with Kani"
@@ -10,7 +10,6 @@ documentation = "https://docs.rs/capability_table"
 readme = "README.md"
 keywords = ["capability", "rights", "no-std", "kani", "security"]
 categories = ["no-std", "embedded", "os"]
-publish = false     # held until the maintainers decide the first release
 # The package holds the library and what a reader of it needs; the proofs' falsification patches,
 # the workflows and the repository's scaffolding stay in the repository.
 include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE-*"]
