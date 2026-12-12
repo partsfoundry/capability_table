@@ -6,3 +6,7 @@ mutants.out.old
 
 # A lane's notes and drafts, kept beside its worktree. Nothing here is source.
 /scratchpad/
+
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/target/
