@@ -318,8 +318,8 @@ fn run(data: &[u8]) -> Option<()> {
         issued: Vec::new(),
         next_object: 0,
     };
-    while let Some(op) = input.byte() {
-        match op % 9 {
+    while let Some(operation) = input.byte() {
+        match operation % 9 {
             0 => state.insert(&mut input)?,
             1 => state.insert_at(&mut input)?,
             2 => state.insert_at_or_above(&mut input)?,
