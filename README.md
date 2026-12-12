@@ -40,8 +40,8 @@ capability, ask `Clone`.
   a key's slot and hands back what it held, and `remove_matching` empties every slot whose object
   matches and answers how many. `clear` empties every slot, and every key handed out before is
   refused as stale. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with
-  their keys and a reference to each capability, `keys` and `values` walk the same slots for one
-  half each, and `Debug` prints them as a map from key to capability. `len` and `capacity` count the
+  their keys and a reference to each capability. `keys` and `values` walk the same slots for one
+  half each. `Debug` prints them as a map from key to capability. `len` and `capacity` count the
   slots in use and the slots in all.
 - `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
   table answers for itself; a program that wants one number for all its tables keeps its own.
