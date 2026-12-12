@@ -211,6 +211,21 @@ placeholder that says Kani cannot print a message formatted at run time. The ope
 of the patch names the harness it falsifies and the defect it plants. `git checkout -- src`
 reverts the patch.
 
+## Using it
+
+Add the crate to a project:
+
+```sh
+cargo add capability_table
+```
+
+or name it in `Cargo.toml`:
+
+```toml
+[dependencies]
+capability_table = "0.1"
+```
+
 ## BUGS
 
 - No table holds more than `MAXIMUM_SLOTS` (256) slots. A table type with a larger `N` does not
