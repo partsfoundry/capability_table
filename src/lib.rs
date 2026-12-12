@@ -1536,7 +1536,7 @@ mod verification {
             );
         }
         assert!(cs.is_empty(), "the table is not empty after clear");
-        assert!(cs.len() == 0, "the count is not zero after clear");
+        assert_eq!(cs.len(), 0, "the count is not zero after clear");
         assert!(
             is_free_set_right_at(&cs, position),
             "the free set is wrong after clear"
