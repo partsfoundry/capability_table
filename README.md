@@ -38,8 +38,8 @@ capability, ask `Clone`.
   key reaches a capability now, and no call changes one in place. `derive` returns a copy of a key's
   capability with narrowed rights, for the caller to file in this table or another. `remove` empties
   a key's slot and hands back what it held, and `remove_matching` empties every slot whose object
-  matches and answers how many. `clear` empties every slot, and every key handed out before is
-  refused as stale. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with
+  matches and answers how many. `clear` empties every slot, and the table refuses every key handed
+  out before as stale. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with
   their keys and a reference to each capability. `keys` and `values` walk the same slots for one
   half each. `Debug` prints them as a map from key to capability. `len` and `capacity` count the
   slots in use and the slots in all.
@@ -172,7 +172,7 @@ already present and which version. To install it, once and with network access, 
 model checker. CI uses version 0.68.0, and another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs all fifteen harnesses one after another. The
-totals below were measured with the fourteen harnesses that existed before
+totals below come from the fourteen harnesses that existed before
 `clear_empties_every_slot_and_refuses_every_old_key`, which adds about four and a half to five
 minutes on a development machine (no runner figure yet). The suite takes about ten minutes on a
 GitHub-hosted runner. A development machine running another Kani job took twenty-two and
