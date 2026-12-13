@@ -7,7 +7,7 @@
 //! the table handed out earlier (often stale by now), the current key of a slot (which may name
 //! an empty slot), and a word made up from a slot and a generation (often out of range or from a
 //! generation the slot never reached). So full tables, stale keys, empty slots and out-of-range
-//! keys are all reached.
+//! keys are all reached, and `clear` makes every key handed out before stale at once.
 
 #![no_main]
 
@@ -206,6 +206,19 @@ impl Run {
         Some(())
     }
 
+    /// `contains_key`: `true` exactly when `get` lends a capability, by the model and by the table.
+    fn contains_key(&self, input: &mut Input<'_>) -> Option<()> {
+        let key = self.key(input)?;
+        let got = self.table.contains_key(key);
+        assert_eq!(
+            got,
+            self.model.get(key).is_ok(),
+            "contains_key against the model"
+        );
+        assert_eq!(got, self.table.get(key).is_ok(), "contains_key against get");
+        Some(())
+    }
+
     fn remove(&mut self, input: &mut Input<'_>) -> Option<()> {
         let key = self.key(input)?;
         let got = self.table.remove(key);
@@ -303,6 +316,24 @@ impl Run {
         assert_eq!(got, emptied, "remove_matching count");
         Some(())
     }
+
+    /// `clear`: every slot empties as `remove` would empty it, so an occupied slot's generation
+    /// advances, an empty slot's stays, and every key handed out before is refused as stale.
+    fn clear(&mut self) {
+        self.table.clear();
+        for slot in 0..self.model.slots.len() {
+            if self.model.slots[slot].is_some() {
+                self.model.empty(slot);
+            }
+        }
+        for &key in &self.issued {
+            assert_eq!(
+                self.table.get(key).err(),
+                Some(Error::StaleKey),
+                "a key handed out before clear"
+            );
+        }
+    }
 }
 
 fn run(data: &[u8]) -> Option<()> {
@@ -319,7 +350,7 @@ fn run(data: &[u8]) -> Option<()> {
         next_object: 0,
     };
     while let Some(operation) = input.byte() {
-        match operation % 9 {
+        match operation % 11 {
             0 => state.insert(&mut input)?,
             1 => state.insert_at(&mut input)?,
             2 => state.insert_at_or_above(&mut input)?,
@@ -328,7 +359,9 @@ fn run(data: &[u8]) -> Option<()> {
             5 => state.delegate(&mut input)?,
             6 => state.derive(&mut input)?,
             7 => state.mint_child(&mut input)?,
-            _ => state.remove_matching(&mut input)?,
+            8 => state.remove_matching(&mut input)?,
+            9 => state.contains_key(&mut input)?,
+            _ => state.clear(),
         }
         check_whole(&state.table, &state.model);
     }
