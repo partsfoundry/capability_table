@@ -1061,6 +1061,27 @@ impl<'a, O, const N: usize> Iterator for Iter<'a, O, N> {
 
 impl<O, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
 
+// By hand: a derive would ask `O: Clone`, and a walk copies only its place, never an object.
+impl<O, const N: usize> Clone for Iter<'_, O, N> {
+    fn clone(&self) -> Self {
+        Self {
+            table: self.table,
+            words: self.words.clone(),
+            word: self.word,
+            occupied: self.occupied,
+            left: self.left.clone(),
+        }
+    }
+}
+
+impl<O: core::fmt::Debug, const N: usize> core::fmt::Debug for Iter<'_, O, N> {
+    /// The entries the walk has not reached yet, as a list of `(key, capability)`, lowest slot
+    /// first. Printing does not advance the walk.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_list().entries(self.clone()).finish()
+    }
+}
+
 /// **The keys of a table's occupied slots**, lowest first. Made by [`CapabilityTable::keys`].
 pub struct Keys<'a, O, const N: usize> {
     inner: Iter<'a, O, N>,
@@ -1075,6 +1096,23 @@ impl<O, const N: usize> Iterator for Keys<'_, O, N> {
 }
 
 impl<O, const N: usize> core::iter::FusedIterator for Keys<'_, O, N> {}
+
+// By hand: a derive would ask `O: Clone`, and a walk copies only its place, never an object.
+impl<O, const N: usize> Clone for Keys<'_, O, N> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl<O, const N: usize> core::fmt::Debug for Keys<'_, O, N> {
+    /// The keys the walk has not reached yet, as a list, lowest slot first. Printing does not
+    /// advance the walk.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_list().entries(self.clone()).finish()
+    }
+}
 
 /// **The capabilities of a table's occupied slots**, lowest first. Made by
 /// [`CapabilityTable::values`].
@@ -1091,6 +1129,23 @@ impl<'a, O, const N: usize> Iterator for Values<'a, O, N> {
 }
 
 impl<O, const N: usize> core::iter::FusedIterator for Values<'_, O, N> {}
+
+// By hand: a derive would ask `O: Clone`, and a walk copies only its place, never an object.
+impl<O, const N: usize> Clone for Values<'_, O, N> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl<O: core::fmt::Debug, const N: usize> core::fmt::Debug for Values<'_, O, N> {
+    /// The capabilities the walk has not reached yet, as a list, lowest slot first. Printing
+    /// does not advance the walk.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_list().entries(self.clone()).finish()
+    }
+}
 
 impl<'a, O, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
     type Item = (Key, &'a Capability<O>);
