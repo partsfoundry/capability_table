@@ -43,8 +43,9 @@ capability, ask `Clone`.
   matches and answers how many. `clear` empties every slot, and the table refuses every key handed
   out before as stale. `iter`, or a `for` loop over `&table`, walks the occupied slots in order with
   their keys and a reference to each capability. `keys` and `values` walk the same slots for one
-  half each. `Debug` prints them as a map from key to capability. `len` and `capacity` count the
-  slots in use and the slots in all.
+  half each. `Debug` prints the table as a map from key to capability. Each walk can be cloned to
+  walk on twice from one place, and `Debug` prints what a walk has left. `len` and `capacity` count
+  the slots in use and the slots in all.
 - `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
   table answers for itself; a program that wants one number for all its tables keeps its own.
 - A key that does not reach a capability gets `NoSuchSlot` when its index is past the capacity,
@@ -189,7 +190,7 @@ under ten seconds and five take one to three minutes on the busy machine. CI run
 cargo kani --harness verification::derive_never_widens_rights --exact
 ```
 
-A passing run prints several lines that look alarming. All of them are expected:
+A passing run prints several lines that look alarming. Expect all of them:
 
 - `warning: use of an unstable feature`, about `#![feature(register_tool)]`, which Kani sets.
 - `warning: Found the following unsupported constructs`, followed by "Verification will fail if
@@ -239,7 +240,7 @@ capability_table = "0.1"
 ## BUGS
 
 - No table holds more than `MAXIMUM_SLOTS` (256) slots. A table type with a larger `N` does not
-  compile, whether it is made with `new` or `with_capacity`, and the error names `with_capacity`. The bound may grow and never shrinks. Every table carries all four free-slot
+  compile, whether you make it with `new` or `with_capacity`, and the error names `with_capacity`. The bound may grow and never shrinks. Every table carries all four free-slot
   words, 32 bytes, whatever its size.
 - The storage is `N` slots whatever the size, so a table created smaller than `N` still occupies all
   `N`. Each slot also carries an 8-byte generation counter, so a table of 256 slots of 8-byte

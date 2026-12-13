@@ -19,7 +19,7 @@ property THROUGH the predicate being broken and so cannot see the break.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -184,7 +184,7 @@ impl Rights {
+@@ -189,7 +189,7 @@ impl Rights {
      /// named as `BTreeSet::is_subset` is.
      #[must_use]
      pub const fn is_subset(self, other: Rights) -> bool {

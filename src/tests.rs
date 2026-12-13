@@ -1034,3 +1034,126 @@ fn clear_keeps_refusing_a_key_removed_before_it() {
     assert_eq!(cs.get(stale), Err(Error::StaleKey));
     assert_eq!(cs.get(new), Ok(&held));
 }
+
+/// **A cloned walk resumes where the original was, and the two walk on alone.** A clone copies the
+/// walk's place and borrows the same table: spending the clone must not move the original, and a
+/// clone of a spent walk is spent. The three walks share one cursor, so each is checked.
+#[test]
+fn a_cloned_walk_resumes_where_it_was_and_walks_on_alone() {
+    extern crate std;
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
+    let mut cs: CapabilityTable<Object, 130> = CapabilityTable::new();
+    let mut keys = std::vec::Vec::new();
+    for slot in [3, 64, 129] {
+        keys.push(cs.insert_at(slot, capability(slot)).unwrap());
+    }
+    let rest_keys = [keys[1], keys[2]];
+    let rest_capabilities = [capability(64), capability(129)];
+
+    let mut walk = cs.iter();
+    walk.next();
+    let mut copy = walk.clone();
+    for (key, held) in rest_keys.iter().zip(&rest_capabilities) {
+        assert_eq!(copy.next(), Some((*key, held)));
+    }
+    assert_eq!(copy.next(), None);
+    for (key, held) in rest_keys.iter().zip(&rest_capabilities) {
+        assert_eq!(walk.next(), Some((*key, held)));
+    }
+    assert_eq!(walk.next(), None);
+    assert_eq!(walk.clone().next(), None);
+
+    let mut walk = cs.keys();
+    walk.next();
+    let mut copy = walk.clone();
+    for key in rest_keys {
+        assert_eq!(copy.next(), Some(key));
+    }
+    assert_eq!(copy.next(), None);
+    for key in rest_keys {
+        assert_eq!(walk.next(), Some(key));
+    }
+    assert_eq!(walk.next(), None);
+    assert_eq!(walk.clone().next(), None);
+
+    let mut walk = cs.values();
+    walk.next();
+    let mut copy = walk.clone();
+    for held in &rest_capabilities {
+        assert_eq!(copy.next(), Some(held));
+    }
+    assert_eq!(copy.next(), None);
+    for held in &rest_capabilities {
+        assert_eq!(walk.next(), Some(held));
+    }
+    assert_eq!(walk.next(), None);
+    assert_eq!(walk.clone().next(), None);
+}
+
+/// **A walk prints what it has left as a list, and printing does not advance it.** std's map
+/// iterators print the entries not yet walked, so a caller already knows the form. The text is
+/// compared with the clone's collected entries, which also pins the body of each `fmt`.
+#[test]
+fn a_walk_prints_what_it_has_left_as_a_list() {
+    extern crate std;
+    let capability = |n| Capability::new(Object::PageFrame(n), Rights::ALL);
+    let mut cs: CapabilityTable<Object, 130> = CapabilityTable::new();
+    let mut keys = std::vec::Vec::new();
+    for slot in [3, 64, 129] {
+        keys.push(cs.insert_at(slot, capability(slot)).unwrap());
+    }
+
+    let mut walk = cs.iter();
+    walk.next();
+    let printed = std::format!("{walk:?}");
+    assert_eq!(
+        printed,
+        std::format!("{:?}", walk.clone().collect::<std::vec::Vec<_>>())
+    );
+    assert!(printed.starts_with('[') && printed.ends_with(']'));
+    assert_eq!(walk.next(), Some((keys[1], &capability(64))));
+    walk.by_ref().for_each(drop);
+    assert_eq!(std::format!("{walk:?}"), "[]");
+
+    let mut walk = cs.keys();
+    walk.next();
+    let printed = std::format!("{walk:?}");
+    assert_eq!(
+        printed,
+        std::format!("{:?}", walk.clone().collect::<std::vec::Vec<_>>())
+    );
+    assert!(printed.starts_with('[') && printed.ends_with(']'));
+    assert_eq!(walk.next(), Some(keys[1]));
+    walk.by_ref().for_each(drop);
+    assert_eq!(std::format!("{walk:?}"), "[]");
+
+    let mut walk = cs.values();
+    walk.next();
+    let printed = std::format!("{walk:?}");
+    assert_eq!(
+        printed,
+        std::format!("{:?}", walk.clone().collect::<std::vec::Vec<_>>())
+    );
+    assert!(printed.starts_with('[') && printed.ends_with(']'));
+    assert_eq!(walk.next(), Some(&capability(64)));
+    walk.by_ref().for_each(drop);
+    assert_eq!(std::format!("{walk:?}"), "[]");
+}
+
+/// **The walks ask nothing of the object to be cloned, and `Keys` nothing to print.** A walk copies
+/// its place, never an object, and a key prints without the object. The test stops compiling if
+/// `Clone` asks `O: Clone` or the `Debug` of `Keys` asks `O: Debug`.
+#[test]
+fn the_walks_ask_nothing_of_the_object_to_clone_or_to_print_keys() {
+    extern crate std;
+    struct Opaque;
+    let mut cs: CapabilityTable<Opaque, 4> = CapabilityTable::new();
+    let key = cs.insert(Capability::new(Opaque, Rights::ALL)).unwrap();
+    let iter = cs.iter();
+    assert_eq!((iter.clone().count(), iter.count()), (1, 1));
+    let keys = cs.keys();
+    assert_eq!((keys.clone().count(), keys.count()), (1, 1));
+    let values = cs.values();
+    assert_eq!((values.clone().count(), values.count()), (1, 1));
+    assert_eq!(std::format!("{:?}", cs.keys()), std::format!("[{key:?}]"));
+}
