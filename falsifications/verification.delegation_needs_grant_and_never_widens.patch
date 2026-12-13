@@ -10,7 +10,7 @@ without the `GRANT` bit and a request inside it.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -308,9 +308,6 @@ impl<O: Copy> Capability<O> {
+@@ -313,9 +313,6 @@ impl<O: Clone> Capability<O> {
      /// - [`Error::CannotWiden`] when `rights` holds a right this capability lacks. The copy is
      ///   refused, not clamped.
      pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {

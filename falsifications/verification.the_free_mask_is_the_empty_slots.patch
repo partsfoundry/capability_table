@@ -20,7 +20,7 @@ untouched too.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -612,7 +612,6 @@
+@@ -741,7 +741,6 @@ mod storage {
              if generation > MAXIMUM_GENERATION {
                  self.retired[slot / WORD_BITS] |= bit;
              } else {

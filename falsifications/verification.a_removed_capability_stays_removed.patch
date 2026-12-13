@@ -14,10 +14,9 @@ two `get`/`remove` lines below it state the same break through the accessors and
 are not reached, because the first panics.
 
 diff --git a/src/lib.rs b/src/lib.rs
-index 25cb379..82194f1 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -926,9 +926,12 @@ impl<O, const N: usize> CapabilityTable<O, N> {
+@@ -943,9 +943,12 @@ impl<O, const N: usize> CapabilityTable<O, N> {
      /// [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them. Nothing
      /// changes.
      #[doc(alias = "delete")]

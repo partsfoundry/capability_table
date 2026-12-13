@@ -18,7 +18,7 @@ assertion, on any table state whose named slot was occupied: `get` answers
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -607,7 +607,6 @@
+@@ -736,7 +736,6 @@ mod storage {
          pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
              let capability = self.slots.get_mut(slot)?.take()?;
              let generation = self.generations[slot].wrapping_add(1);
