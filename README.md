@@ -1,5 +1,7 @@
 # capability_table
 
+[![crates.io](https://img.shields.io/crates/v/capability_table.svg)](https://crates.io/crates/capability_table)
+[![docs.rs](https://img.shields.io/docsrs/capability_table)](https://docs.rs/capability_table)
 [![check](https://github.com/partsfoundry/capability_table/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/partsfoundry/capability_table/actions/workflows/ci.yml?query=branch%3Amain)
 [![proofs](https://github.com/partsfoundry/capability_table/actions/workflows/proofs.yml/badge.svg?branch=main)](https://github.com/partsfoundry/capability_table/actions/workflows/proofs.yml?query=branch%3Amain)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/capability_table#license)
