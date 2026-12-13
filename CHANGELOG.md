@@ -9,6 +9,10 @@ sentence beside it.
   slot as `remove` does, so the table refuses every key handed out before as stale.
 - A fifteenth Kani harness proves that `clear` refuses every old key, and carries a falsification
   patch.
+- `Iter`, `Keys` and `Values` implement `Clone` and `Debug`, with the bounds std's map iterators
+  carry: `Clone` asks nothing of the object type, and `Debug` prints the entries a walk has left,
+  as a list.
+- The fuzz target drives `clear` and `contains_key` and checks them against its model.
 
 ## 0.1.0
 
