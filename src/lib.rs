@@ -818,6 +818,23 @@ impl<O, const N: usize> CapabilityTable<O, N> {
         self.slot(slot).ok_or(Error::NoSuchSlot)
     }
 
+    /// Whether `key` reaches a capability now, exactly when [`get`](Self::get) would lend one. A
+    /// stale key, an out-of-range key and a key to an empty slot all answer `false`.
+    ///
+    /// ```
+    /// use capability_table::{Capability, CapabilityTable, Rights};
+    ///
+    /// let mut table: CapabilityTable<u8, 4> = CapabilityTable::new();
+    /// let key = table.insert(Capability::new(7, Rights::ALL)).unwrap();
+    /// assert!(table.contains_key(key));
+    /// table.remove(key).unwrap();
+    /// assert!(!table.contains_key(key));
+    /// ```
+    #[must_use]
+    pub fn contains_key(&self, key: Key) -> bool {
+        self.get(key).is_ok()
+    }
+
     /// Put a capability in the first free slot. An owner may call it for every short-lived
     /// capability it hands out, which is why it is one `trailing_zeros` per word and not a scan of
     /// the slots.
@@ -946,6 +963,20 @@ impl<O, const N: usize> CapabilityTable<O, N> {
         }
     }
 
+    /// The keys of the occupied slots, lowest first, in the order [`iter`](Self::iter) walks
+    /// them.
+    #[must_use]
+    pub fn keys(&self) -> Keys<'_, O, N> {
+        Keys { inner: self.iter() }
+    }
+
+    /// The capabilities of the occupied slots, lowest first, in the order [`iter`](Self::iter)
+    /// walks them.
+    #[must_use]
+    pub fn values(&self) -> Values<'_, O, N> {
+        Values { inner: self.iter() }
+    }
+
     /// Empty every occupied slot whose object satisfies `matches`, in place, and answer how many
     /// it emptied: the revocation sweep's primitive, behaviorally a `get`-then-`remove` per slot.
     /// It reads each slot once and walks the occupied masks, not `0..N`, because a sweep may visit
@@ -964,6 +995,30 @@ impl<O, const N: usize> CapabilityTable<O, N> {
             }
         }
         emptied
+    }
+
+    /// **Empty every slot, as [`remove`](Self::remove) would empty each one.** Every key the table
+    /// handed out is refused from then on with [`Error::StaleKey`], even once its slot holds
+    /// something new. A slot whose counter ran out is retired, as `remove` retires it.
+    /// [`capacity`](Self::capacity) is unchanged, and so is [`highest_len`](Self::highest_len),
+    /// because it never falls. It costs the table's occupancy, not its capacity, like
+    /// [`remove_matching`](Self::remove_matching). Unlike making a new table, it keeps every
+    /// slot's generation, which is what keeps old keys refused.
+    ///
+    /// ```
+    /// use capability_table::{Capability, CapabilityTable, Error, Rights};
+    ///
+    /// let mut table: CapabilityTable<u8, 4> = CapabilityTable::new();
+    /// let first = table.insert(Capability::new(1, Rights::ALL)).unwrap();
+    /// table.insert(Capability::new(2, Rights::ALL)).unwrap();
+    /// table.clear();
+    /// assert!(table.is_empty());
+    /// assert_eq!(table.get(first).err(), Some(Error::StaleKey));
+    /// assert_eq!(table.highest_len(), 2);
+    /// ```
+    #[doc(alias = "remove_all")]
+    pub fn clear(&mut self) {
+        self.remove_matching(|_| true);
     }
 }
 
@@ -1005,6 +1060,37 @@ impl<'a, O, const N: usize> Iterator for Iter<'a, O, N> {
 }
 
 impl<O, const N: usize> core::iter::FusedIterator for Iter<'_, O, N> {}
+
+/// **The keys of a table's occupied slots**, lowest first. Made by [`CapabilityTable::keys`].
+pub struct Keys<'a, O, const N: usize> {
+    inner: Iter<'a, O, N>,
+}
+
+impl<O, const N: usize> Iterator for Keys<'_, O, N> {
+    type Item = Key;
+
+    fn next(&mut self) -> Option<Key> {
+        self.inner.next().map(|(key, _)| key)
+    }
+}
+
+impl<O, const N: usize> core::iter::FusedIterator for Keys<'_, O, N> {}
+
+/// **The capabilities of a table's occupied slots**, lowest first. Made by
+/// [`CapabilityTable::values`].
+pub struct Values<'a, O, const N: usize> {
+    inner: Iter<'a, O, N>,
+}
+
+impl<'a, O, const N: usize> Iterator for Values<'a, O, N> {
+    type Item = &'a Capability<O>;
+
+    fn next(&mut self) -> Option<&'a Capability<O>> {
+        self.inner.next().map(|(_, capability)| capability)
+    }
+}
+
+impl<O, const N: usize> core::iter::FusedIterator for Values<'_, O, N> {}
 
 impl<'a, O, const N: usize> IntoIterator for &'a CapabilityTable<O, N> {
     type Item = (Key, &'a Capability<O>);
@@ -1419,6 +1505,73 @@ mod verification {
         let before = (cs.slot(other).cloned(), cs.key(other));
         let _ = cs.remove(victim);
         assert_eq!((cs.slot(other).cloned(), cs.key(other)), before);
+    }
+
+    /// Falsification: replayable `falsifications/verification.clear_empties_every_slot_and_refuses_every_old_key.patch`
+    /// **`clear` empties every slot as `remove` would, so every old key stays refused.** After
+    /// `clear` the table is empty, its free set and count are right, its mark and size are
+    /// unchanged, every retired slot is still retired, and a key that reached a capability before
+    /// answers `StaleKey`, even once its slot is filled again. The bound: every size up to
+    /// [`PROOF_STORAGE`], assumed below. `#[kani::unwind(5)]`, by `the_count_is_the_slots`'s
+    /// argument: `clear` walks the occupied bits, at most the window's three in a word, over the
+    /// four free-slot words.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn clear_empties_every_slot_and_refuses_every_old_key() {
+        let position = any_position();
+        let size: usize = kani::any();
+        kani::assume(size <= PROOF_STORAGE);
+        let mut cs = any_capability_table(size);
+        let old = any_key();
+        let reached = cs.get(old).is_ok();
+        // A key the table could have handed out and since retired: in range, below its slot's
+        // generation. A key ahead of the slot was never made, and `clear` may reach it.
+        let stale_before =
+            old.index() < size && old.generation() < cs.key(old.index()).generation();
+        let mark = cs.highest_len();
+        let retired = cs.retired_mask();
+
+        cs.clear();
+
+        if stale_before {
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
+                "a key removed before clear is not stale after clear"
+            );
+        }
+        if reached {
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
+                "an old key is not stale after clear"
+            );
+        }
+        assert!(cs.is_empty(), "the table is not empty after clear");
+        assert_eq!(cs.len(), 0, "the count is not zero after clear");
+        assert!(
+            is_free_set_right_at(&cs, position),
+            "the free set is wrong after clear"
+        );
+        assert!(
+            is_count_right_at(&cs, position),
+            "the count is wrong after clear"
+        );
+        assert_eq!(cs.highest_len(), mark, "clear moved the mark");
+        assert_eq!(cs.size(), size, "clear changed the size");
+        let after = cs.retired_mask();
+        assert!(
+            (0..FREE_WORDS).all(|w| retired[w] & !after[w] == 0),
+            "clear un-retired a slot"
+        );
+        if reached {
+            let _ = cs.insert_at(
+                old.index() as u64,
+                Capability::new(kani::any(), Rights::from_word(kani::any())),
+            );
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
+                "an old key reaches the slot's next occupant"
+            );
+        }
     }
 
     /// Falsification: replayable `falsifications/verification.derive_never_widens_rights.patch`

@@ -5,6 +5,11 @@ sentence beside it.
 
 ## Unreleased
 
+- `contains_key`, `clear`, `keys` and `values`, as slotmap and std name them. `clear` empties each
+  slot as `remove` does, so the table refuses every key handed out before as stale.
+- A fifteenth Kani harness proves that `clear` refuses every old key, and carries a falsification
+  patch.
+
 ## 0.1.0
 
 - First version. `CapabilityTable<O, N>` holds up to `N` capabilities (at most `MAXIMUM_SLOTS`,

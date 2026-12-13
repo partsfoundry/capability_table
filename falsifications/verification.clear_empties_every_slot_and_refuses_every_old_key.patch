@@ -1,0 +1,31 @@
+Falsifies `capability_table::clear_empties_every_slot_and_refuses_every_old_key`.
+
+The defect: `clear` makes a fresh table of the same capacity,
+`*self = Self::with_capacity(self.capacity()).expect(..)`, in place of emptying each
+slot. It is the plausible mistake because it is how `Vec::clear` and a fresh-start
+reset read, and every slot does end empty. It loses the generations (an old key at
+generation zero now gets `NoSuchSlot`, and the next occupant answers to it), the
+retired set and the high-water mark. The authority cost is a holder of a key from
+before the clear, which the table must refuse as stale, reaching whatever the slot
+holds next.
+
+Expected to fail, and observed to: Kani reports `VERIFICATION:- FAILED`, and the first
+failing check is the harness's stale-key `assert!` directly after `clear` (`src/lib.rs`
+line 1533 at the time of writing). A key at generation zero reached a capability before the
+clear, and the fresh table answers it `NoSuchSlot`. A second check, the `assert_eq!` on the
+high-water mark, which a fresh table also breaks, fails too; Kani reports it under
+`assert_failed_inner`. Kani 0.68.0 prints a placeholder description for both, so they are
+named here by their place, not by their messages.
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1018,7 +1018,7 @@
+     /// ```
+     #[doc(alias = "remove_all")]
+     pub fn clear(&mut self) {
+-        self.remove_matching(|_| true);
++        *self = Self::with_capacity(self.capacity()).expect("the capacity was valid");
+     }
+ }
+ 
