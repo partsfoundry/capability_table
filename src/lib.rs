@@ -1524,11 +1524,21 @@ mod verification {
         let mut cs = any_capability_table(size);
         let old = any_key();
         let reached = cs.get(old).is_ok();
+        // A key the table could have handed out and since retired: in range, below its slot's
+        // generation. A key ahead of the slot was never made, and `clear` may reach it.
+        let stale_before =
+            old.index() < size && old.generation() < cs.key(old.index()).generation();
         let mark = cs.highest_len();
         let retired = cs.retired_mask();
 
         cs.clear();
 
+        if stale_before {
+            assert!(
+                cs.get(old).err() == Some(Error::StaleKey),
+                "a key removed before clear is not stale after clear"
+            );
+        }
         if reached {
             assert!(
                 cs.get(old).err() == Some(Error::StaleKey),
