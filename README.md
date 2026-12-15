@@ -256,6 +256,43 @@ capability_table = "0.1"
   capability's descendants across tables must track derivations itself; a companion type for that
   may come later on request.
 
+## How it differs from slotmap, generational-arena and slab
+
+Read on 2026-12-15, against the versions named here.
+
+`slotmap` 1.1.1 is the handle table most programs reach for. It stores entries in a growable `Vec`
+and hands back a key on insert that carries a version. Its variants are `SlotMap`, `HopSlotMap` and
+`DenseSlotMap` for different iteration costs, plus `SecondaryMap` for extra data keyed by the same
+key. It offers optional serialization, custom key types and a 64-bit key with a 32-bit version.
+The version can wrap after 2^31 removals from one slot, which its documentation calls safe but able
+to name a later entry. It needs `alloc`, and its `std` feature is on by default. It carries no
+rights: a key names an entry, and whoever holds the table can read, change or remove any entry
+through its key. For a program that can allocate, needs to grow, wants dense or hop iteration, or
+wants serialization, it is the better choice.
+
+`generational-arena` 0.2.9 is the smaller arena. `Arena::insert` grows it, an `Index` is an index
+and a 64-bit generation, and `remove`, `get_mut`, `retain` and `get2_mut` cover the usual work. It
+needs `alloc` too, and it carries no rights.
+
+`slab` 0.4.12 is the oldest and simplest of the three. `insert` hands back a `usize`, and a removed
+key goes back into the free list, so the next insert may return it. It has no generation and no
+stale-key answer, and it needs `alloc`.
+
+This crate holds the capacity in the type, as `CapabilityTable<O, N>`, with `N` at most 256 and a
+smaller capacity chosen at creation. It allocates nothing and has no `unsafe`. Each entry is an
+object and a set of six rights, and `derive` and `delegate` copy an entry only with a subset of its
+rights and only when it holds `GRANT`, so a capability passed on cannot widen. A key is a 16-bit
+slot index and a 48-bit generation that every removal advances, and a slot retires at its last
+value, where `slotmap` wraps its 32-bit version. None of the three crates above has rights,
+delegation or a fixed size in the type, so none competes for that use.
+
+Where one of them is the better choice: if you do not need rights, `slotmap` grows, iterates
+densely and serializes, and this crate does none of those. If a reused `usize` is enough and you can
+allocate, `slab` has less machinery. This crate also keeps no derivation tree, so revoking a derived
+copy across tables is a sweep with `remove_matching`, not a cascade from the parent. The versions
+are the ones read, on the dates in
+[docs/compared-crates.toml](https://github.com/partsfoundry/capability_table/blob/main/docs/compared-crates.toml).
+
 ## Minimum Rust version
 
 1.85. To check it, install that toolchain and its bare-metal target, then test and build with it:
