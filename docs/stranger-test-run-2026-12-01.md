@@ -16,9 +16,9 @@ result.
   every other file it read. It opened no source file. It listed `falsifications/` to check that
   each harness has a patch, and fed one patch to `patch` without reading it. A compiler error
   quoted six lines of `src/lib.rs` when its program built a table of 300 slots.
-- Task text, in short: get the crate building and its tests and proofs passing from the README;
-  then, in a separate crate with a path dependency on the clone, write a program that exercises
-  what the docs claim; then write up what the crate is. They also told it to say whenever it
+- Task text, in short: get the crate building and its tests and proofs passing from the README.
+  Then, in a separate crate with a path dependency on the clone, write a program that exercises
+  what the docs claim. Then write up what the crate is. They also told it to say whenever it
   guessed and to write down every question it would have asked a person.
 - Every cargo and Kani command ran under a 12 GiB memory cap, on a machine running another Kani
   job and two Miri runs at the same time.
