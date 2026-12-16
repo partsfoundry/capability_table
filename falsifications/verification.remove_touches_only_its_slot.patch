@@ -11,10 +11,12 @@ then waits for an answer nothing can send.
 Expected to fail: the harness's only assertion, `assert_eq!((cs.slot(other),
 cs.key(other)), before)`, on any table with an occupied slot other than the victim.
 
+Region: 1 src/lib.rs CapabilityTable::remove sha256:52167c5cfc30c361263efd4514a941da5c7d560c3bd5d7bb8c8174668cffedc9
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -945,7 +945,11 @@ impl<O, const N: usize> CapabilityTable<O, N> {
+@@ -1039,7 +1039,11 @@
      #[doc(alias = "delete")]
      pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
          let slot = self.resolve(key)?;

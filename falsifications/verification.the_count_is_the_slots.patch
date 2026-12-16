@@ -19,10 +19,12 @@ state where a removal empties an occupied slot: the first assertion when
 otherwise the second, `"remove_matching left the count behind"`, when the sweep
 frees an occupied slot.
 
+Region: 1 src/lib.rs storage::CapabilityTable::empty sha256:191391b9dd226c5c0f1ee8bcd22ee2800b5e9e7a22dcecf6e587b17a60e477fb
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -743,7 +743,6 @@ mod storage {
+@@ -815,7 +815,6 @@
              } else {
                  self.free[slot / WORD_BITS] |= bit;
              }

@@ -17,10 +17,12 @@ assertion before it passes, because `insert_at` goes through `fill`, which is
 untouched, and the build retires slots only through the retired branch, which is
 untouched too.
 
+Region: 1 src/lib.rs storage::CapabilityTable::empty sha256:26d1da85f8a66decb1e4703d95e4beefa13abd5f04dfed3dfe31d26b6ac4a9fb
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -741,7 +741,6 @@ mod storage {
+@@ -813,7 +813,6 @@
              if generation > MAXIMUM_GENERATION {
                  self.retired[slot / WORD_BITS] |= bit;
              } else {

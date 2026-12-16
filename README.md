@@ -46,7 +46,7 @@ capability, ask `Clone`.
   half each. `Debug` prints the table as a map from key to capability. Each walk can be cloned to
   walk on twice from one place, and `Debug` prints what a walk has left. `len` and `capacity` count
   the slots in use and the slots in all.
-- `highest_len` answers the most slots a table has ever had occupied, and it never falls. Each
+- `peak_occupied_slots` answers the most slots a table has ever had occupied, and it never falls. Each
   table answers for itself; a program that wants one number for all its tables keeps its own.
 - A key that does not reach a capability gets `NoSuchSlot` when its index is past the capacity,
   `StaleKey` when its generation is not the slot's, and `NoSuchSlot` when the slot is empty,
@@ -130,8 +130,8 @@ includes every state of every table of up to three slots, and every slot index.
 - `the_free_mask_is_the_empty_slots`: the free-slot words are exactly the set of empty slots, hold
   no bit at or above the size, and no slot at or above the size is ever filled, after every
   mutator.
-- `the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor`: after any operation
-  `highest_len` is the larger of what it was and `len`, so it never falls, and
+- `the_peak_occupied_slots_never_falls_and_a_floor_insert_stays_above_its_floor`: after any operation
+  `peak_occupied_slots` is the larger of what it was and `len`, so it never falls, and
   `insert_at_or_above` never lands below its floor.
 - `a_removed_capability_stays_removed`: once `remove` succeeds, the slot is empty, and `get` and a
   second `remove` both refuse its key.
@@ -234,7 +234,7 @@ or name it in `Cargo.toml`:
 
 ```toml
 [dependencies]
-capability_table = "0.1"
+capability_table = "0.2"
 ```
 
 ## BUGS

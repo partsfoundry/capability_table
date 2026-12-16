@@ -597,7 +597,7 @@ mod storage {
         used: u16,
         /// The largest `used` this table has ever held. **Never decreases**, which is the whole
         /// point: the number a program reports is what it *reached*, not what it happens to be
-        /// holding when somebody looks. [`highest_len`](Self::highest_len) answers it.
+        /// holding when somebody looks. [`peak_occupied_slots`](Self::peak_occupied_slots) answers it.
         peak: u16,
     }
 
@@ -837,12 +837,12 @@ mod storage {
         /// let mut table: CapabilityTable<u32, 16> = CapabilityTable::new();
         /// let key = table.insert(Capability::new(7, Rights::READ)).unwrap();
         /// table.remove(key).unwrap();
-        /// assert_eq!((table.len(), table.highest_len()), (0, 1));
+        /// assert_eq!((table.len(), table.peak_occupied_slots()), (0, 1));
         /// ```
         ///
         /// Name: ratified 2026-12-16 (UTC).
         #[must_use]
-        pub fn highest_len(&self) -> usize {
+        pub fn peak_occupied_slots(&self) -> usize {
             self.peak as usize
         }
     }
@@ -1102,7 +1102,7 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// **Empty every slot, as [`remove`](Self::remove) would empty each one.** Every key the table
     /// handed out is refused from then on with [`Error::StaleKey`], even once its slot holds
     /// something new. A slot whose counter ran out is retired, as `remove` retires it.
-    /// [`capacity`](Self::capacity) is unchanged, and so is [`highest_len`](Self::highest_len),
+    /// [`capacity`](Self::capacity) is unchanged, and so is [`peak_occupied_slots`](Self::peak_occupied_slots),
     /// because it never falls. It costs the table's occupancy, not its capacity, like
     /// [`remove_matching`](Self::remove_matching). Unlike making a new table, it keeps every
     /// slot's generation, which is what keeps old keys refused.
@@ -1116,7 +1116,7 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// table.clear();
     /// assert!(table.is_empty());
     /// assert_eq!(table.get(first).err(), Some(Error::StaleKey));
-    /// assert_eq!(table.highest_len(), 2);
+    /// assert_eq!(table.peak_occupied_slots(), 2);
     /// ```
     ///
     /// Name: ratified 2026-12-16 (UTC).
@@ -1477,7 +1477,7 @@ mod verification {
         );
 
         // And the mark never fell while all that was happening, which is what makes it a mark.
-        assert!(cs.highest_len() >= cs.len());
+        assert!(cs.peak_occupied_slots() >= cs.len());
     }
 
     /// Falsification: replayable `falsifications/verification.the_free_mask_is_the_empty_slots.patch`
@@ -1537,7 +1537,7 @@ mod verification {
         assert_eq!(cs.size(), size, "the size changed");
     }
 
-    /// Falsification: replayable `falsifications/verification.the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor.patch`
+    /// Falsification: replayable `falsifications/verification.the_peak_occupied_slots_never_falls_and_a_floor_insert_stays_above_its_floor.patch`
     /// **The high-water mark is the larger of what it was and the new `len` after any operation, so
     /// it never falls, and a floor insert never lands below its floor.** One symbolic operation of any kind, applied to a symbolic table. The
     /// bound: every size up to [`PROOF_STORAGE`], assumed below. `#[kani::unwind(5)]`, by
@@ -1546,12 +1546,12 @@ mod verification {
     ///
     #[kani::proof]
     #[kani::unwind(5)]
-    fn the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor() {
+    fn the_peak_occupied_slots_never_falls_and_a_floor_insert_stays_above_its_floor() {
         let capability = Capability::new(kani::any(), Rights::from_word(kani::any()));
         let size: usize = kani::any();
         kani::assume(size <= PROOF_STORAGE);
         let mut cs = any_capability_table(size);
-        let before = cs.highest_len();
+        let before = cs.peak_occupied_slots();
         let floor: u64 = kani::any();
         let wanted: u8 = kani::any();
         let operation: u8 = kani::any();
@@ -1565,7 +1565,7 @@ mod verification {
             _ => drop(cs.remove_matching(|o| *o == wanted)),
         }
         assert_eq!(
-            cs.highest_len(),
+            cs.peak_occupied_slots(),
             before.max(cs.len()),
             "the mark is not the most slots ever occupied"
         );
@@ -1693,7 +1693,7 @@ mod verification {
         // generation. A key ahead of the slot was never made, and `clear` may reach it.
         let stale_before =
             old.index() < size && old.generation() < cs.key(old.index()).generation();
-        let mark = cs.highest_len();
+        let mark = cs.peak_occupied_slots();
         let retired = cs.retired_mask();
 
         cs.clear();
@@ -1720,7 +1720,7 @@ mod verification {
             is_count_right_at(&cs, position),
             "the count is wrong after clear"
         );
-        assert_eq!(cs.highest_len(), mark, "clear moved the mark");
+        assert_eq!(cs.peak_occupied_slots(), mark, "clear moved the mark");
         assert_eq!(cs.size(), size, "clear changed the size");
         let after = cs.retired_mask();
         assert!(
