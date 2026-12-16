@@ -1,3 +1,3 @@
-docs/stranger-test-run-2026-12-01.md longest 45 A dated account of the stranger run; its long sentences quote what the stranger did and found.
-docs/stranger-test-run-2026-12-10.md longest 61 A dated account of the stranger run; its long sentences quote what the stranger did and found.
-docs/stranger-test.md longest 84 The stranger-test method and its result; its long sentences quote the instructions and the findings.
+# Prose caps this repository cannot pay yet, read by helpers/prose_caps.py --baseline. One finding
+# a row: <path> <cap> <measured> <reason>. A row holds exactly the number it records, so a document
+# that grows fails, and a row whose finding is gone fails until the row is dropped.
