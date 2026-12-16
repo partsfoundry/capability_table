@@ -1,18 +1,12 @@
-Falsifies `capability_table::delegation_needs_grant_and_never_widens`.
-
-The defect: the `GRANT` check dropped from `Capability::delegate`, so a capability whose
-holder was never trusted to lend it is lent anyway, narrowed or not. This is the rule the
-crate's own documentation gives `GRANT`.
-
-Expected to fail: `assert_ne!(source.rights().0.get() & GRANT_BIT, 0)` in the `Ok` arm, on a source
-without the `GRANT` bit and a request inside it.
+Region: 1 src/lib.rs Capability::delegate sha256:65ccd395656d066cd22bd25dc35b9103d32ba0e56e8813b5d5a355a6339e3f02
 
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..c95fcad 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -313,9 +313,6 @@ impl<O: Clone> Capability<O> {
-     /// - [`Error::CannotWiden`] when `rights` holds a right this capability lacks. The copy is
-     ///   refused, not clamped.
+@@ -355,9 +355,6 @@
+     ///
+     /// Name: ratified 2026-12-16 (UTC).
      pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {
 -        if !self.rights.allows(Rights::GRANT) {
 -            return Err(Error::GrantRequired);
