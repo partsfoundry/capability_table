@@ -15,11 +15,14 @@ subset_matches_allows.patch, which this harness survives). A harness whose falsi
 set is a strict subset of another's adds no discrimination to the suite. Nothing here
 proposes deleting it; the record is what lets somebody argue about that with evidence.
 
+Region: 1 src/lib.rs Rights::is_subset sha256:327ffa76c2006cb4f7ea6db94fd0e0c90ffbb774a5def046adf99836c7906b9d
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..fe0a559 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -189,7 +189,7 @@ impl Rights {
-     /// named as `BTreeSet::is_subset` is.
+@@ -221,7 +221,7 @@
+     /// Name: ratified 2026-12-16 (UTC).
      #[must_use]
      pub const fn is_subset(self, other: Rights) -> bool {
 -        self.bits() & !other.bits() == 0

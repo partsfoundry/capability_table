@@ -16,11 +16,14 @@ only 2 of the 12 capability harnesses red: this one and
 `derive_never_widens_rights` all stay green, the last of them because it states the
 property THROUGH the predicate being broken and so cannot see the break.
 
+Region: 1 src/lib.rs Rights::is_subset sha256:327ffa76c2006cb4f7ea6db94fd0e0c90ffbb774a5def046adf99836c7906b9d
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..e111925 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -189,7 +189,7 @@ impl Rights {
-     /// named as `BTreeSet::is_subset` is.
+@@ -221,7 +221,7 @@
+     /// Name: ratified 2026-12-16 (UTC).
      #[must_use]
      pub const fn is_subset(self, other: Rights) -> bool {
 -        self.bits() & !other.bits() == 0

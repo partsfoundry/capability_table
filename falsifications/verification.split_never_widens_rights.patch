@@ -13,11 +13,14 @@ exactly one check fails, `core::panicking::assert_failed_inner`, which is that
 next line is a second statement of the same break, but it is never reached, because
 the equality panics first.
 
+Region: 1 src/lib.rs Capability::mint_child sha256:1630d4ccfac678e62936fcc1059d947bbb01d2f4c1c34bc41edfdda9304f0ab8
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..916788d 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -330,7 +330,7 @@ impl<O> Capability<O> {
-     /// cannot mint itself a `GRANT`-bearing child.
+@@ -374,7 +374,7 @@
+     /// Name: ratified 2026-12-16 (UTC).
      #[must_use]
      pub fn mint_child(&self, object: O) -> Capability<O> {
 -        Capability::new(object, self.rights)

@@ -8,11 +8,14 @@ owner believes all 32 bits of it.
 Expected to fail: `assert!(Rights::from_bits_truncate(raw).is_subset(Rights::ALL))`, on any
 `raw` with a bit from 6 to 30 set (bit 31 is the marker).
 
+Region: 1 src/lib.rs Rights::from_bits_truncate sha256:b1cacb99837f08a421a559c68191b74780d74bb6f5bd8ae5c02645abe006b9f0
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..067aee3 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -158,7 +158,7 @@ impl Rights {
-     /// `from_bits` would refuse it.
+@@ -182,7 +182,7 @@
+     /// Name: ratified 2026-12-16 (UTC).
      #[must_use]
      pub const fn from_bits_truncate(bits: u32) -> Rights {
 -        Rights::from_word(bits & Rights::ALL.bits())

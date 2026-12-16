@@ -13,12 +13,15 @@ harness's three assertions, on any table state whose named slot was occupied. Th
 two `get`/`remove` lines below it state the same break through the accessors and
 are not reached, because the first panics.
 
+Region: 1 src/lib.rs CapabilityTable::remove sha256:0d9d97ec80abfd8ead34164520a58a6c0bac09b42c9ea3801ada4ebc0f599231
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..7291168 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -943,9 +943,12 @@ impl<O, const N: usize> CapabilityTable<O, N> {
-     /// [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them. Nothing
-     /// changes.
+@@ -1037,9 +1037,12 @@
+     ///
+     /// Name: ratified 2026-12-16 (UTC).
      #[doc(alias = "delete")]
 -    pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
 +    pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error>

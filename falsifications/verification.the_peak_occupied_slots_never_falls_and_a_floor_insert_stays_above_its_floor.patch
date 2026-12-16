@@ -1,4 +1,4 @@
-Falsifies `capability_table::the_highest_len_never_falls_and_a_floor_insert_stays_above_its_floor`.
+Falsifies `capability_table::the_peak_occupied_slots_never_falls_and_a_floor_insert_stays_above_its_floor`.
 
 The defect: `first_free_from` shifts its mask the wrong way, so the lowest free slot "at or above
 the floor" is the lowest free slot below the end of the floor's complement, and a floor insert can
@@ -7,10 +7,12 @@ land under its floor.
 Expected to fail: `assert!(slot >= floor, "a floor insert landed below its floor")`, on any table
 with a free slot below a nonzero floor.
 
+Region: 1 src/lib.rs storage::CapabilityTable::first_free_from sha256:2d0564c01eab698de9673b73f85420ad298125c990a1d88c73974b88bab2075d
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -640,7 +640,7 @@ mod storage {
+@@ -712,7 +712,7 @@
              (first..Self::WORDS).find_map(|word| {
                  // The first word drops the slots below the floor; the words after it count whole.
                  let bits = if word == first {

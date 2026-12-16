@@ -15,10 +15,12 @@ Expected to fail: `assert_eq!(cs.get(key).err(), Some(Error::StaleKey))`, the fi
 assertion, on any table state whose named slot was occupied: `get` answers
 `NoSuchSlot`.
 
+Region: 1 src/lib.rs storage::CapabilityTable::empty sha256:288445b56350f2585d4ec32737434cd519ea5ae49c9a2e766722d5a03afe01cf
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -736,7 +736,6 @@ mod storage {
+@@ -808,7 +808,6 @@
          pub(super) fn empty(&mut self, slot: usize) -> Option<Capability<O>> {
              let capability = self.slots.get_mut(slot)?.take()?;
              let generation = self.generations[slot].wrapping_add(1);

@@ -17,11 +17,14 @@ high-water mark, which a fresh table also breaks, fails too; Kani reports it und
 `assert_failed_inner`. Kani 0.68.0 prints a placeholder description for both, so they are
 named here by their place, not by their messages.
 
+Region: 1 src/lib.rs CapabilityTable::clear sha256:1f526f5bca845e0d988cc9fd9319dd2c8dbb8729ddb7322b00306c2c9ac2bc59
+
 diff --git a/src/lib.rs b/src/lib.rs
+index e802818..1bc87bc 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -1018,7 +1018,7 @@
-     /// ```
+@@ -1122,7 +1122,7 @@
+     /// Name: ratified 2026-12-16 (UTC).
      #[doc(alias = "remove_all")]
      pub fn clear(&mut self) {
 -        self.remove_matching(|_| true);

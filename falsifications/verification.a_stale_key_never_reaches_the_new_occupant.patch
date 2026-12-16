@@ -13,13 +13,17 @@ Expected to fail: `assert_eq!(cs.get(old).err(), Some(Error::StaleKey))`, on any
 table state whose removed key was at generation zero and whose refill lands in the
 same slot: `get` hands back the new occupant.
 
+Region: 1 src/lib.rs storage::CapabilityTable::fill sha256:0bb309d36bfbe9d58292986f28df458e5dd257d3ae693d330ff4e974e94a1ec1
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -715,6 +715,7 @@ mod storage {
+@@ -786,7 +786,8 @@
+         /// none at or above the size is filled. Clears the slot's free bit, counts the growth and
          /// raises the high-water mark.
          pub(super) fn fill(&mut self, slot: usize, capability: Capability<O>) {
-             self.slots[slot] = Some(capability);
+-            self.slots[slot] = Some(capability);
++            self.slots[slot] = Some(capability);
 +            self.generations[slot] = 0;
              self.free[slot / WORD_BITS] &= !(1u64 << (slot % WORD_BITS));
              // Wrapping, because the wrap cannot happen and this is on every insert (release

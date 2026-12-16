@@ -438,36 +438,36 @@ fn insert_at_fills_exactly_the_named_slot() {
 /// `insert_at_or_above`), because each has its own call to the private growth path and a
 /// missed one would be invisible: the number would simply be a little too low, forever.
 #[test]
-fn highest_len_records_what_was_reached_and_never_what_is_left() {
+fn peak_occupied_slots_records_what_was_reached_and_never_what_is_left() {
     let capability = Capability::new(Object::PageFrame(1), Rights::READ);
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
-    assert_eq!((cs.len(), cs.highest_len()), (0, 0));
+    assert_eq!((cs.len(), cs.peak_occupied_slots()), (0, 0));
 
     assert_eq!(cs.insert(capability), Ok(fresh(0)));
     assert_eq!(cs.insert_at(2, capability), Ok(fresh(2)));
     assert_eq!(cs.insert_at_or_above(3, capability), Ok(fresh(3)));
-    assert_eq!((cs.len(), cs.highest_len()), (3, 3));
+    assert_eq!((cs.len(), cs.peak_occupied_slots()), (3, 3));
 
     // A refused occupant is not growth.
     assert_eq!(cs.insert_at(3, capability), Err(Error::SlotOccupied));
-    assert_eq!((cs.len(), cs.highest_len()), (3, 3));
+    assert_eq!((cs.len(), cs.peak_occupied_slots()), (3, 3));
 
     // And emptying it does not lower the mark.
     cs.remove(fresh(0)).expect("slot 0 is occupied");
     cs.remove_matching(|o| matches!(o, Object::PageFrame(_)));
-    assert_eq!((cs.len(), cs.highest_len()), (0, 3));
+    assert_eq!((cs.len(), cs.peak_occupied_slots()), (0, 3));
 
     // Refusals leave the count alone. Both of `insert_at`'s, and `remove`'s.
     assert!(cs.insert_at(9, capability).is_err());
     assert!(cs.remove(fresh(1)).is_err());
-    assert_eq!((cs.len(), cs.highest_len()), (0, 3));
+    assert_eq!((cs.len(), cs.peak_occupied_slots()), (0, 3));
 
     // A full table refuses, and the mark is the capacity rather than one past it.
     let mut full: CapabilityTable<Object, 2> = CapabilityTable::new();
     assert!(full.insert(capability).is_ok());
     assert!(full.insert(capability).is_ok());
     assert_eq!(full.insert(capability).err(), Some(Error::NoFreeSlot));
-    assert_eq!((full.len(), full.highest_len()), (2, 2));
+    assert_eq!((full.len(), full.peak_occupied_slots()), (2, 2));
 }
 
 /// **The high 48 bits of a key are its generation, never more index.** A key whose index matches an
@@ -924,11 +924,11 @@ fn clear_empties_every_slot_and_refuses_every_old_key() {
     let held = Capability::new(Object::Console, Rights::READ);
     let mut cs: CapabilityTable<Object, 130> = CapabilityTable::new();
     let old = [3, 64, 129].map(|slot| cs.insert_at(slot, held).unwrap());
-    let mark = cs.highest_len();
+    let mark = cs.peak_occupied_slots();
     cs.clear();
     assert_eq!(cs.len(), 0);
     assert!(cs.is_empty());
-    assert_eq!(cs.highest_len(), mark);
+    assert_eq!(cs.peak_occupied_slots(), mark);
     assert_eq!(cs.capacity(), 130);
     assert_eq!(cs.iter().next(), None);
     for key in old {
@@ -964,7 +964,7 @@ fn clear_on_an_empty_table_changes_nothing() {
     let mut cs: CapabilityTable<Object, 4> = CapabilityTable::new();
     cs.clear();
     assert_eq!(cs.len(), 0);
-    assert_eq!(cs.highest_len(), 0);
+    assert_eq!(cs.peak_occupied_slots(), 0);
     assert_eq!(cs.insert_at(0, held), Ok(fresh(0)));
 }
 
