@@ -60,6 +60,8 @@
 //! assert_eq!(read_only.intersection(Rights::ALL), read_only);
 //! assert!(!read_only.intersection(Rights::ALL).allows(Rights::WRITE));
 //! ```
+//!
+//! Name: ratified 2026-12-16 (UTC).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -86,6 +88,8 @@ use core::num::NonZeroU32;
 /// The word keeps its top bit set as a presence marker, so it is never zero. `Option<Rights>` and
 /// `Option<Capability<O>>` use the zero word for `None`, and an empty slot costs no space beyond the
 /// capability, whatever the object type.
+///
+/// Name: ratified 2026-12-16 (UTC).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rights(NonZeroU32);
 
@@ -94,34 +98,50 @@ const PRESENT: u32 = 1 << 31;
 
 impl Rights {
     /// No rights at all.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const NONE: Rights = Rights::from_word(0);
     /// The right to read the object's contents.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const READ: Rights = Rights::from_word(1 << 0);
     /// The right to modify the object's contents.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const WRITE: Rights = Rights::from_word(1 << 1);
 
     /// The right to **pass this capability on**. Without it, you may use a thing and not lend it,
     /// which makes delegation a decision rather than an accident.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const GRANT: Rights = Rights::from_word(1 << 2);
 
     /// The right to **learn what exists**, as distinct from acting on it: to list what a
     /// container holds without reading or changing any member. An owner decides which objects
     /// consult it.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const ENUMERATE: Rights = Rights::from_word(1 << 3);
 
     /// **The right to attach something to the object.** Held on a container, it lets a new
     /// member join the container without consuming the capability. An owner decides which
     /// objects consult it.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const BIND: Rights = Rights::from_word(1 << 4);
 
     /// **The right to revoke: to withdraw what was passed on from this capability.** Distinct from
     /// [`GRANT`](Self::GRANT), so a holder may lend a thing without the power to take back what
     /// others lent from it, or the other way round. An owner decides which objects consult it.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const REVOKE: Rights = Rights::from_word(1 << 5);
 
     /// **Every defined bit.** [`from_bits_truncate`](Self::from_bits_truncate) masks against this,
     /// so a right that is missing here is silently dropped at every delegation: adding a constant
     /// above without widening this mask produces a right that cannot survive being passed on.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub const ALL: Rights = Rights::READ
         .union(Rights::WRITE)
         .union(Rights::GRANT)
@@ -136,6 +156,8 @@ impl Rights {
     /// bit 2 [`GRANT`](Self::GRANT), bit 3 [`ENUMERATE`](Self::ENUMERATE), bit 4
     /// [`BIND`](Self::BIND) and bit 5 [`REVOKE`](Self::REVOKE). The presence marker, bit 31, is
     /// never in it, so [`ALL`](Self::ALL) is `0x3f`.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0.get() & !PRESENT
@@ -156,6 +178,8 @@ impl Rights {
     /// dropped, so a caller cannot conjure a right that does not exist. The name follows the
     /// `bitflags` convention: `from_bits_truncate` drops what it does not know, where a plain
     /// `from_bits` would refuse it.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn from_bits_truncate(bits: u32) -> Rights {
         Rights::from_word(bits & Rights::ALL.bits())
@@ -163,6 +187,8 @@ impl Rights {
 
     /// Every right either side holds. This widens, so it builds a set of rights for the owner to
     /// hand out; passing a capability on goes through [`Capability::delegate`] instead.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn union(self, other: Rights) -> Rights {
         Rights::from_word(self.bits() | other.bits())
@@ -171,6 +197,8 @@ impl Rights {
     /// Only the rights both sides hold, named as `BTreeSet::intersection` is. The one operation on
     /// the delegation path: it can only narrow, never widen, which is the monotonicity the whole
     /// model rests on.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn intersection(self, other: Rights) -> Rights {
         Rights::from_word(self.bits() & other.bits())
@@ -178,6 +206,8 @@ impl Rights {
 
     /// Do I hold *at least* these rights? This is a superset test, `needed.is_subset(self)`,
     /// named for what a check asks rather than for the set relation.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[doc(alias = "is_superset")]
     #[doc(alias = "contains")]
     #[must_use]
@@ -187,6 +217,8 @@ impl Rights {
 
     /// Is `self` no more than `other`? The subset test that [`CapabilityTable::derive`] turns on,
     /// named as `BTreeSet::is_subset` is.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn is_subset(self, other: Rights) -> bool {
         self.bits() & !other.bits() == 0
@@ -251,6 +283,8 @@ impl core::fmt::LowerHex for Rights {
 }
 
 /// A capability: **an object, and what you may do with it.**
+///
+/// Name: ratified 2026-12-16 (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Capability<O> {
     object: O,
@@ -269,18 +303,24 @@ impl<O> Capability<O> {
     /// assert_eq!(*handle.object(), 7);
     /// assert_eq!(handle.rights(), Rights::READ);
     /// ```
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn new(object: O, rights: Rights) -> Self {
         Self { object, rights }
     }
 
     /// What this capability names.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn object(&self) -> &O {
         &self.object
     }
 
     /// What the holder may do with the object.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn rights(&self) -> Rights {
         self.rights
@@ -312,6 +352,8 @@ impl<O: Clone> Capability<O> {
     ///   asks for.
     /// - [`Error::CannotWiden`] when `rights` holds a right this capability lacks. The copy is
     ///   refused, not clamped.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn delegate(&self, rights: Rights) -> Result<Capability<O>, Error> {
         if !self.rights.allows(Rights::GRANT) {
             return Err(Error::GrantRequired);
@@ -328,6 +370,8 @@ impl<O> Capability<O> {
     /// authority made outside [`CapabilityTable::derive`], such as carving a child resource
     /// out of a parent. The Kani proof `split_never_widens_rights` covers it, so a `GRANT`-less parent
     /// cannot mint itself a `GRANT`-bearing child.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn mint_child(&self, object: O) -> Capability<O> {
         Capability::new(object, self.rights)
@@ -338,6 +382,8 @@ impl<O> Capability<O> {
 ///
 /// The enum is `#[non_exhaustive]`: a later release may add a reason, so a `match` outside this
 /// crate ends with a wildcard arm.
+///
+/// Name: ratified 2026-12-16 (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Error {
@@ -347,21 +393,33 @@ pub enum Error {
     /// A key gets it when its index is at or above the table's capacity, or when its generation
     /// is the slot's and the slot is empty. A table checks a key in that order: the index, then
     /// the generation, then whether the slot is full.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     NoSuchSlot,
     /// You asked to derive a capability with rights you do not hold.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     CannotWiden,
     /// **The capability may not be passed on.** Its holder lacks [`Rights::GRANT`].
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     GrantRequired,
     /// The table is full.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     NoFreeSlot,
     /// **The slot asked for is already occupied.** Distinct from [`NoFreeSlot`](Self::NoFreeSlot),
     /// which says the whole table is full.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     SlotOccupied,
     /// **The key's generation is not its slot's.** Usually the slot has been emptied since the
     /// key was made, and it may be empty or hold something else now; either way the key no longer
     /// reaches it. A key this table never made, with a generation the slot has not reached, gets
     /// it too. The generation is checked before the slot's contents, so a stale key to a slot that
     /// is now empty gets this error, not [`NoSuchSlot`](Self::NoSuchSlot).
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     StaleKey,
 }
 
@@ -405,6 +463,8 @@ impl core::error::Error for Error {}
 /// assert_eq!(*table.get(second)?.object(), 8);
 /// # Ok::<(), Error>(())
 /// ```
+///
+/// Name: ratified 2026-12-16 (UTC).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key(u64);
 
@@ -427,12 +487,16 @@ impl Key {
     /// **A key from its raw word**, for a key that crossed a boundary as an integer. Every word is
     /// a key: the table, not this constructor, decides whether it names anything. The inverse of
     /// [`bits`](Self::bits).
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn from_bits(bits: u64) -> Key {
         Key(bits)
     }
 
     /// The raw word, for carrying a key across a boundary as an integer.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn bits(self) -> u64 {
         self.0
@@ -473,6 +537,8 @@ impl core::fmt::Debug for Key {
 /// It may only grow. A table that was legal stays legal when it grows, and a lower bound would
 /// refuse a table some owner already builds. Growing it widens the free-slot set of every table by
 /// one word per 64 slots.
+///
+/// Name: ratified 2026-12-16 (UTC).
 pub const MAXIMUM_SLOTS: usize = 256;
 
 /// The words of the free-slot set: one bit per slot, up to [`MAXIMUM_SLOTS`].
@@ -507,6 +573,8 @@ mod storage {
     /// made, at most `N`, and never changes: [`new`](Self::new) takes all `N`, and
     /// [`with_capacity`](Self::with_capacity) fewer. A slot at or above the size is always empty, so a
     /// lookup needs no check beyond the array's own.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub struct CapabilityTable<O, const N: usize> {
         slots: [Option<Capability<O>>; N],
         /// **Bit `i % 64` of word `i / 64` set means slot `i` is empty**, so `insert`'s first free
@@ -553,6 +621,8 @@ mod storage {
 
         /// **A new table holds nothing**: its holder can name nothing until somebody hands it
         /// something. The table has all `N` slots.
+        ///
+        /// Name: ratified 2026-12-16 (UTC).
         #[must_use]
         pub const fn new() -> Self {
             Self::sized(N)
@@ -574,6 +644,8 @@ mod storage {
         /// assert_eq!(table.capacity(), 16);
         /// assert!(CapabilityTable::<u32, 64>::with_capacity(65).is_none());
         /// ```
+        ///
+        /// Name: ratified 2026-12-16 (UTC).
         #[must_use]
         pub const fn with_capacity(capacity: usize) -> Option<Self> {
             if capacity > N {
@@ -748,6 +820,8 @@ mod storage {
         }
 
         /// How many slots are occupied right now, as `len` counts the elements of a std collection.
+        ///
+        /// Name: ratified 2026-12-16 (UTC).
         #[must_use]
         pub fn len(&self) -> usize {
             self.used as usize
@@ -765,6 +839,8 @@ mod storage {
         /// table.remove(key).unwrap();
         /// assert_eq!((table.len(), table.highest_len()), (0, 1));
         /// ```
+        ///
+        /// Name: ratified 2026-12-16 (UTC).
         #[must_use]
         pub fn highest_len(&self) -> usize {
             self.peak as usize
@@ -792,12 +868,16 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// How many slots the table has, occupied or not: chosen when it was made, by
     /// [`new`](Self::new) or [`with_capacity`](Self::with_capacity), and never changed.
     /// [`len`](Self::len) counts the occupied ones.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub const fn capacity(&self) -> usize {
         self.size()
     }
 
     /// Whether every slot is currently empty.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.all_free()
@@ -813,6 +893,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// - [`Error::StaleKey`] when the key's generation is not the slot's: the slot has been
     ///   emptied since the key was made, or this table never made the key.
     /// - [`Error::NoSuchSlot`] when the slot is empty.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn get(&self, key: Key) -> Result<&Capability<O>, Error> {
         let slot = self.resolve(key)?;
         self.slot(slot).ok_or(Error::NoSuchSlot)
@@ -830,6 +912,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// table.remove(key).unwrap();
     /// assert!(!table.contains_key(key));
     /// ```
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn contains_key(&self, key: Key) -> bool {
         self.get(key).is_ok()
@@ -842,6 +926,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// # Errors
     ///
     /// [`Error::NoFreeSlot`] when every slot is occupied or retired. The capability is dropped.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn insert(&mut self, capability: Capability<O>) -> Result<Key, Error> {
         let slot = self.first_free().ok_or(Error::NoFreeSlot)?;
         self.fill(slot, capability);
@@ -856,6 +942,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     ///
     /// [`Error::NoFreeSlot`] when no slot at or above `floor` is free, including when `floor` is at
     /// or above the capacity.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn insert_at_or_above(
         &mut self,
         floor: u64,
@@ -882,6 +970,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// - [`Error::NoSuchSlot`] when `slot` is at or above the capacity, or the slot is retired and
     ///   will never hold anything again.
     /// - [`Error::SlotOccupied`] when the slot holds a capability.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn insert_at(&mut self, slot: u64, capability: Capability<O>) -> Result<Key, Error> {
         if slot >= self.size() as u64 {
             return Err(Error::NoSuchSlot);
@@ -914,6 +1004,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// - [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them.
     /// - [`Error::GrantRequired`] and [`Error::CannotWiden`] as [`Capability::delegate`] answers
     ///   them.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     pub fn derive(&self, from: Key, rights: Rights) -> Result<Capability<O>, Error>
     where
         O: Clone,
@@ -942,6 +1034,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     ///
     /// [`Error::NoSuchSlot`] and [`Error::StaleKey`] as [`get`](Self::get) answers them. Nothing
     /// changes.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[doc(alias = "delete")]
     pub fn remove(&mut self, key: Key) -> Result<Capability<O>, Error> {
         let slot = self.resolve(key)?;
@@ -952,6 +1046,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// table's occupancy and not its capacity, because it follows the occupied masks as
     /// [`remove_matching`](Self::remove_matching) does. `for (key, capability) in &table` walks
     /// the same way.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn iter(&self) -> Iter<'_, O, N> {
         Iter {
@@ -965,6 +1061,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
 
     /// The keys of the occupied slots, lowest first, in the order [`iter`](Self::iter) walks
     /// them.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn keys(&self) -> Keys<'_, O, N> {
         Keys { inner: self.iter() }
@@ -972,6 +1070,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
 
     /// The capabilities of the occupied slots, lowest first, in the order [`iter`](Self::iter)
     /// walks them.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[must_use]
     pub fn values(&self) -> Values<'_, O, N> {
         Values { inner: self.iter() }
@@ -982,6 +1082,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// It reads each slot once and walks the occupied masks, not `0..N`, because a sweep may visit
     /// many tables for every object it revokes and should cost what a table holds, not its
     /// capacity. The count lets a sweep tell a revocation that reached nothing from one that did.
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[doc(alias = "delete_matching")]
     pub fn remove_matching(&mut self, mut matches: impl FnMut(&O) -> bool) -> usize {
         let mut emptied = 0;
@@ -1016,6 +1118,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
     /// assert_eq!(table.get(first).err(), Some(Error::StaleKey));
     /// assert_eq!(table.highest_len(), 2);
     /// ```
+    ///
+    /// Name: ratified 2026-12-16 (UTC).
     #[doc(alias = "remove_all")]
     pub fn clear(&mut self) {
         self.remove_matching(|_| true);
@@ -1026,6 +1130,8 @@ impl<O, const N: usize> CapabilityTable<O, N> {
 /// [`CapabilityTable::iter`], and by a `for` loop over `&table`.
 ///
 /// It reads each occupied slot once and skips a word of 64 empty slots with one compare.
+///
+/// Name: ratified 2026-12-16 (UTC).
 pub struct Iter<'a, O, const N: usize> {
     table: &'a CapabilityTable<O, N>,
     /// The free-slot words not yet entered.
@@ -1083,6 +1189,8 @@ impl<O: core::fmt::Debug, const N: usize> core::fmt::Debug for Iter<'_, O, N> {
 }
 
 /// **The keys of a table's occupied slots**, lowest first. Made by [`CapabilityTable::keys`].
+///
+/// Name: ratified 2026-12-16 (UTC).
 pub struct Keys<'a, O, const N: usize> {
     inner: Iter<'a, O, N>,
 }
@@ -1116,6 +1224,8 @@ impl<O, const N: usize> core::fmt::Debug for Keys<'_, O, N> {
 
 /// **The capabilities of a table's occupied slots**, lowest first. Made by
 /// [`CapabilityTable::values`].
+///
+/// Name: ratified 2026-12-16 (UTC).
 pub struct Values<'a, O, const N: usize> {
     inner: Iter<'a, O, N>,
 }
