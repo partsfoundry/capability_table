@@ -94,7 +94,11 @@ fn check_whole(table: &Table, model: &Model) {
     assert_eq!(table.capacity(), model.slots.len(), "capacity");
     assert_eq!(table.len(), model.len(), "len");
     assert_eq!(table.is_empty(), model.len() == 0, "is_empty");
-    assert_eq!(table.peak_occupied_slots(), model.peak, "peak_occupied_slots");
+    assert_eq!(
+        table.peak_occupied_slots(),
+        model.peak,
+        "peak_occupied_slots"
+    );
     let mut walked = table.iter();
     for (slot, entry) in model.slots.iter().enumerate() {
         if let Some(entry) = entry {
