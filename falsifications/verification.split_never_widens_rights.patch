@@ -1,3 +1,18 @@
+Falsifies `capability_table::split_never_widens_rights`.
+
+The defect: `Capability::mint_child` unions `GRANT` into the child's rights instead of
+inheriting the parent's. This is the exact escape the doc comment on `mint_child` says
+routing a split through it exists to close: a holder without `GRANT` mints itself a child
+that carries it, and so manufactures the delegation right its own capability was denied.
+The `derive` proof does not reach a mint, so nothing else in this crate would notice.
+
+Expected to fail: `assert_eq!(child.rights(), parent.rights(), "an inheriting mint
+changed the child's rights")`, on any parent whose rights lack `GRANT`. Measured:
+exactly one check fails, `core::panicking::assert_failed_inner`, which is that
+`assert_eq!`. The weaker `assert!(child.rights().is_subset(parent.rights()))` on the
+next line is a second statement of the same break, but it is never reached, because
+the equality panics first.
+
 Region: 1 src/lib.rs Capability::mint_child sha256:1630d4ccfac678e62936fcc1059d947bbb01d2f4c1c34bc41edfdda9304f0ab8
 
 diff --git a/src/lib.rs b/src/lib.rs

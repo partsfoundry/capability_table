@@ -1,3 +1,18 @@
+Falsifies `capability_table::a_stale_key_never_reaches_the_new_occupant`.
+
+The defect: `fill` resets the slot's generation counter to zero on every fill. It
+reads "a fixed slot's first key is generation zero" as a rule about every fill
+rather than about the first, so it is the plausible misreading of the contract. A
+removal still advances the counter, so the removed key is refused until the slot
+is filled again, and `a_removed_key_is_refused` still passes. Then the refill puts
+the counter back, and every key from the slot's generation zero, including one
+held by a party whose capability was removed, reaches the new occupant: the
+authority of whatever was filed there passes to someone never granted it.
+
+Expected to fail: `assert_eq!(cs.get(old).err(), Some(Error::StaleKey))`, on any
+table state whose removed key was at generation zero and whose refill lands in the
+same slot: `get` hands back the new occupant.
+
 Region: 1 src/lib.rs storage::CapabilityTable::fill sha256:0bb309d36bfbe9d58292986f28df458e5dd257d3ae693d330ff4e974e94a1ec1
 
 diff --git a/src/lib.rs b/src/lib.rs
