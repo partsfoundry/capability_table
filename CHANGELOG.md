@@ -3,11 +3,12 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## 0.2.0
+## 0.2.0-pre.1
 
 - **Breaking:** `CapabilityTable::highest_len` is now `CapabilityTable::peak_occupied_slots`.
   A peak has no standard-library name, so the new name says what it counts: occupied slots.
   The old name said "length" for a count that is not a length.
+  To migrate, rename each call; the value it returns is the same.
 - `contains_key`, `clear`, `keys` and `values`, as slotmap and std name them. `clear` empties each
   slot as `remove` does, so the table refuses every key handed out before as stale.
 - A fifteenth Kani harness proves that `clear` refuses every old key, and carries a falsification

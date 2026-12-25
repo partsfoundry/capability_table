@@ -841,6 +841,7 @@ mod storage {
         /// ```
         ///
         /// Name: ratified 2026-12-16 (UTC).
+        #[doc(alias = "highest_len")]
         #[must_use]
         pub fn peak_occupied_slots(&self) -> usize {
             self.peak as usize
