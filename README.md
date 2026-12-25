@@ -244,7 +244,8 @@ capability_table = "0.2"
   words, 32 bytes, whatever its size.
 - The storage is `N` slots whatever the size, so a table created smaller than `N` still occupies all
   `N`. Each slot also carries an 8-byte generation counter, so a table of 256 slots of 8-byte
-  objects takes 6,216 bytes.
+  objects takes 6,216 bytes where `u64` aligns to eight bytes, as on every 64-bit target and most
+  32-bit ones. It takes 5,192 where `u64` aligns to four, as on 32-bit x86 Linux.
 - The table retires a slot whose counter has passed its last value, 2^48 - 1: no door fills it again,
   and `capacity` still counts it. A slot reused once every microsecond retires after about nine
   years. The counter width and this rule are provisional. No public call sets a slot's counter, so

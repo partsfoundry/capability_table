@@ -667,18 +667,30 @@ fn an_error_prints_and_is_an_error() {
 /// `Option` takes it for `None`, even over an object type with no spare bit pattern of its own.
 #[test]
 fn an_empty_slot_is_no_larger_than_a_capability() {
-    use core::mem::size_of;
+    use core::mem::{align_of, size_of};
     assert_eq!(size_of::<Option<Rights>>(), size_of::<Rights>());
     assert_eq!(
         size_of::<Option<Capability<u64>>>(),
         size_of::<Capability<u64>>()
     );
-    assert_eq!(size_of::<Capability<u64>>(), 16);
-    // 64 slots of 16 bytes, 64 eight-byte counters, the four `u64` free words, the four `u64`
-    // retired words and three `u16` counts, rounded to eight.
-    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), 1608);
-    // At the bound: 4,096 bytes of slots, 2,048 of counters and 70 of bookkeeping, rounded.
-    assert_eq!(size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(), 6216);
+    // The sizes follow the alignment of `u64`, not the pointer width. Where `u64` aligns to eight
+    // bytes, the four-byte rights pad a `Capability<u64>` to 16 bytes. Where it aligns to four, as
+    // on 32-bit x86 Linux, the capability is 12 bytes.
+    let (capability, sixty_four_slots, maximum_slots) = match align_of::<u64>() {
+        8 => (16, 1608, 6216),
+        4 => (12, 1352, 5192),
+        other => panic!("no sizes are stated for a `u64` aligned to {other} bytes"),
+    };
+    assert_eq!(size_of::<Capability<u64>>(), capability);
+    // 64 slots of 16 or 12 bytes, 64 eight-byte counters, the four `u64` free words, the four
+    // `u64` retired words and three `u16` counts, rounded to the alignment of `u64`.
+    assert_eq!(size_of::<CapabilityTable<u64, 64>>(), sixty_four_slots);
+    // At the bound: 4,096 or 3,072 bytes of slots, 2,048 of counters and 70 of bookkeeping,
+    // rounded the same way.
+    assert_eq!(
+        size_of::<CapabilityTable<u64, MAXIMUM_SLOTS>>(),
+        maximum_slots
+    );
     // The figure `MAXIMUM_SLOTS` gives: 8,192 bytes of 32-byte capabilities, 2,048 of counters.
     assert_eq!(size_of::<Capability<[u8; 28]>>(), 32);
     assert_eq!(

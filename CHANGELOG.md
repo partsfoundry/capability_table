@@ -16,6 +16,9 @@ sentence beside it.
   carry: `Clone` asks nothing of the object type, and `Debug` prints the entries a walk has left,
   as a list.
 - The fuzz target drives `clear` and `contains_key` and checks them against its model.
+- The README gives the size of a full table with 8-byte objects for both alignments of `u64`: 6,216
+  bytes where it is eight and 5,192 where it is four, as on 32-bit x86 Linux. The size test checks
+  both.
 
 ## 0.1.0
 
