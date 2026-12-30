@@ -3,7 +3,7 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## 0.2.0-pre.1
+## 0.2.0
 
 - **Breaking:** `CapabilityTable::highest_len` is now `CapabilityTable::peak_occupied_slots`.
   A peak has no standard-library name, so the new name says what it counts: occupied slots.
